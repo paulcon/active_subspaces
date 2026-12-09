@@ -5,6 +5,7 @@ V10.15-V10.19, V10.23).
 from __future__ import annotations
 
 import dataclasses
+import warnings
 
 import numpy as np
 import pytest
@@ -264,6 +265,81 @@ def test_minimize_active_determinism(seed):
     assert not np.array_equal(
         a.starts, O.minimize_active(g, domain=dom, n_starts=3, rng=seed + 1).starts
     )
+
+
+@pytest.mark.parametrize("gaussian", [False, True], ids=["zonotope", "gaussian"])
+def test_minimize_active_scale_invariant(gaussian, seed):
+    """R5-01: the local runs do not depend on the units of g. A linear g on a zonotope
+    (SLSQP, minimum at a vertex) and a quadratic on a Gaussian domain (BFGS) give the same y*
+    for every scale s, with no failed start; the value is g(y*) itself.
+    """
+    if gaussian:
+        dom = _dom(4, 2, space=asub.Gaussian.reference(4))
+        center = np.array([0.5, -1.0])
+
+        def base(Y):
+            return np.sum((Y - center) ** 2, axis=1) + 0.3 * (Y[:, 0] - center[0]) ** 4
+
+        def dbase(Y):
+            d = 2 * (Y - center)
+            d[:, 0] += 1.2 * (Y[:, 0] - center[0]) ** 3
+            return d
+    else:
+        dom = _dom(5, 2)
+        c = np.array([1.0, -0.5])
+
+        def base(Y):
+            return Y @ c + 3.0
+
+        def dbase(Y):
+            return np.tile(c, (Y.shape[0], 1))
+
+    ys = []
+    for s in (1e-6, 1.0, 1e3, 1e7):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConvergenceWarning)
+            res = O.minimize_active(
+                lambda Y, s=s: s * base(Y),
+                domain=dom,
+                grad=lambda Y, s=s: s * dbase(Y),
+                n_starts=10,
+                rng=seed,
+            )
+        assert all(st == "converged" for st in res.run_status)
+        assert res.value == s * base(res.y_star[None, :])[0]
+        ys.append(res.y_star)
+    for y in ys[1:]:
+        assert np.allclose(y, ys[0], rtol=0, atol=1e-8)
+
+
+def test_minimize_pipeline_scale_invariant():
+    """R5-01 end to end (evidence r5/t11_pipeline.py): a quadratic surrogate fitted to f in
+    units of 1e7 is minimized with no failed start and the y* of units 1.
+    """
+    m = 6
+    space = asub.Uniform(np.zeros(m), np.arange(1.0, m + 1))
+    gen = np.random.default_rng(4)
+    a1, a2 = gen.standard_normal(m), gen.standard_normal(m)
+    X = space.sample(300, rng=1)
+
+    def f_unit(Xp):
+        Z = space.to_normalized(Xp)
+        return (Z @ a1 - 30.0) ** 2 + 0.5 * (Z @ a2) ** 2 + 0.05 * np.sum(Z**2, axis=1)
+
+    sub = asub.subspace_from_basis(
+        np.column_stack([a1, a2]) / (np.arange(1.0, m + 1) / 2)[:, None], space=space
+    )
+    dom = asub.active_domain(sub)
+    ys = []
+    for units in (1.0, 1e7):
+        f = units * f_unit(X)
+        s = asub.fit_surrogate(X=X, f=f, subspace=sub, kind="poly", degree=2)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ConvergenceWarning)
+            r = asub.minimize(s, domain=dom, X=X, f=f, rng=0)
+        assert r.active.run_status.count("failed") == 0
+        ys.append(r.active.y_star)
+    assert np.allclose(ys[1], ys[0], rtol=0, atol=1e-8)
 
 
 # ---------------------------------------------------------------------------

@@ -644,6 +644,59 @@ def _local_minimize(
     return y, value, status, message
 
 
+def _objective_scale(values: NDArray[np.float64]) -> float:
+    """Return the scale that ``g`` is divided by for the multistart runs (R5-01).
+
+    The median absolute deviation of ``g`` over the starts, floored at ``1e-8`` times the
+    absolute median; ``1.0`` when that is zero or no value is finite. SLSQP's ``ftol`` and BFGS's
+    ``gtol`` are absolute, so without it the local runs depend on the units of ``g``.
+    """
+    v = values[np.isfinite(values)]
+    if v.size == 0:
+        return 1.0
+    med = float(np.median(v))
+    scale = max(float(np.median(np.abs(v - med))), 1e-8 * abs(med))
+    return scale if math.isfinite(scale) and scale > 0.0 else 1.0
+
+
+def _scaled_runs(
+    method: str,
+    g1: Callable[..., Any],
+    dg1: Callable[..., Any] | None,
+    starts: NDArray[np.float64],
+    domain: ActiveDomain,
+    max_iter: int,
+) -> list[tuple[np.ndarray, float, str, str]]:
+    """Run the local starts on ``g / scale``; each reported value is ``g(y)`` unscaled."""
+    try:
+        at_starts = np.array([g1(y0) for y0 in starts], dtype=np.float64)
+    except _UserError as exc:
+        orig = exc.original
+        raise orig.with_traceback(orig.__traceback__) from orig.__cause__
+    scale = _objective_scale(at_starts)
+
+    def gs(y: np.ndarray) -> float:
+        return float(g1(y)) / scale
+
+    dgs = None if dg1 is None else (lambda y: np.asarray(dg1(y)) / scale)
+    runs = []
+    for y0 in starts:
+        y, _, status, message = _local_minimize(method, gs, dgs, y0.copy(), domain, max_iter)
+        if status != "failed":
+            try:
+                value = float(g1(y))
+            except _UserError as exc:
+                orig = exc.original
+                raise orig.with_traceback(orig.__traceback__) from orig.__cause__
+            if not math.isfinite(value):
+                y, value = np.full(domain.n, np.nan), math.nan
+                status, message = "failed", f"non-finite value ({message})"
+            runs.append((y, value, status, message))
+        else:
+            runs.append((y, math.nan, status, message))
+    return runs
+
+
 def _minimize_active(
     g: Any, domain: ActiveDomain, grad: Any, n_starts: int, max_iter: int, rng: Any
 ) -> tuple[ActiveMinimizationResult, dict[str, Any] | None]:
@@ -667,10 +720,7 @@ def _minimize_active(
             return k.standard_normal(m)
 
         starts = np.array([draw(k) @ W1 for k in kids]).reshape(n_starts, n)
-        runs = [
-            _local_minimize(method, g1, dg1, starts[j].copy(), domain, max_iter)
-            for j in range(n_starts)
-        ]
+        runs = _scaled_runs(method, g1, dg1, starts, domain, max_iter)
     minima = np.array([r[0] for r in runs]).reshape(len(runs), n)
     values = np.array([r[1] for r in runs], dtype=np.float64)
     status = tuple(r[2] for r in runs)
