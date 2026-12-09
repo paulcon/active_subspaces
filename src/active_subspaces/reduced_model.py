@@ -1259,6 +1259,12 @@ def build_reduced_model(
                     code="input.size_mismatch",
                     details={"param": "grads", "expected": M, "got": int(gr.grads.shape[0])},
                 )
+            if not np.array_equal(gr.points, xn):
+                raise InputError(
+                    "grads: the GradientResult was computed at different points than X",
+                    code="input.parameter",
+                    details={"param": "grads", "reason": "points_mismatch"},
+                )
             Gn = np.array(gr.grads, dtype=np.float64)
             digests["grads"] = _v.digest(gr.grads_physical)
             grads_arg, gsrc = gr, "given"

@@ -2332,6 +2332,14 @@ def _space_mismatch() -> InputError:
     )
 
 
+def _points_mismatch() -> InputError:
+    return InputError(
+        "grads: the GradientResult was computed at different points than X",
+        code="input.parameter",
+        details={"param": "grads", "reason": "points_mismatch"},
+    )
+
+
 def _prepare(
     space: Any, X: Any, f: Any, grads: Any, quad_weights: Any, qoi: Any
 ) -> tuple[Any, _Arrays, dict[str, Any], str]:
@@ -2355,6 +2363,8 @@ def _prepare(
                     code="input.size_mismatch",
                     details={"param": "grads", "expected": dd.M, "got": M},
                 )
+            if dd.X is not None and not np.array_equal(gr.points, dd.X):
+                raise _points_mismatch()
             Xn, Fn, w, digests = dd.X, dd.f, dd.quad_weights, dict(dd.digests)
         else:
             w = _v.quad_weights(quad_weights, M)

@@ -569,6 +569,24 @@ def test_gradient_result_space():
     assert e.value.code == "input.size_mismatch"
 
 
+def test_gradient_result_points_must_match_X():
+    """R1-05: a GradientResult taken at other points than X is rejected; matching X is accepted
+    with a bitwise-unchanged result.
+    """
+    space, X, f, _ = _data(space=asub.Gaussian.reference(m))
+    gr = asub.local_linear_gradients(X=X, f=f, space=space)
+    ok = S.active_subspace(grads=gr, X=X, f=f, estimator="asx", n=1)
+    ref = S.active_subspace(grads=gr, estimator="asx", n=1)
+    assert np.array_equal(ok.eigenvalues, ref.eigenvalues)
+    assert np.array_equal(ok.eigenvectors, ref.eigenvectors)
+    X2 = space.sample(X.shape[0], rng=123)
+    assert X2.shape == X.shape
+    with pytest.raises(InputError) as e:
+        S.active_subspace(grads=gr, X=X2, f=f, estimator="asx", n=1)
+    assert e.value.code == "input.parameter"
+    assert e.value.details == {"param": "grads", "reason": "points_mismatch"}
+
+
 def test_ladle_truncation_large_m():
     m12 = 12
     space = asub.Gaussian.reference(m12)

@@ -832,3 +832,20 @@ def test_min_samples_checked_before_evaluation(estimator, m):
     assert e.value.code == "input.too_few_samples"
     assert e.value.message.startswith(f"{estimator} needs at least")
     assert calls[0] == 0
+
+
+def test_gradient_result_points_must_match_X():
+    """R1-05 = R6-03: the data path rejects a GradientResult taken at other points than X."""
+    sp = _space()
+    X1, f1, _, _ = _ridge_data(sp, seed=1)
+    X2, _, _, _ = _ridge_data(sp, seed=2)
+    kw = {"space": sp, "n": 1, "surrogate_kind": "poly", "nboot": 0, "rng": 0}
+    gr1 = asub.local_linear_gradients(X=X1, f=f1, space=sp)
+    rm = R.build_reduced_model(X=X1, f=f1, grads=gr1, **kw)
+    assert rm.gradient_source == "given"
+    assert np.array_equal(rm.grads, gr1.grads)
+    gr2 = asub.local_linear_gradients(X=X2, f=f1, space=sp)
+    with pytest.raises(InputError) as e:
+        R.build_reduced_model(X=X1, f=f1, grads=gr2, **kw)
+    assert e.value.code == "input.parameter"
+    assert e.value.details == {"param": "grads", "reason": "points_mismatch"}
