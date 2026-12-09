@@ -1,4 +1,7 @@
-"""Statistical tests of the inverse-map samplers (spec 08 §8, spec 17; fixed seeds, D-78)."""
+"""Statistical tests of the inverse-map samplers (spec 08 §8, spec 17).
+
+Seeds come from the ``stat_rng`` fixture (spec 17 §5.2), fixed by the test's name [D-78], [D-159].
+"""
 
 from __future__ import annotations
 
@@ -11,7 +14,7 @@ import active_subspaces as asub
 ALPHA = 1e-3
 
 
-def _sub(m, n, seed=0, space=None):
+def _sub(m, n, *, seed, space=None):
     rng = np.random.default_rng(seed)
     space = asub.Uniform.reference(m) if space is None else space
     return asub.subspace_from_basis(rng.standard_normal((m, n)), space=space)
@@ -67,13 +70,15 @@ def _fiber_polygon(W2, s):
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(scope="module")
-def hit_and_run_case():
-    sub = _sub(4, 2, seed=21)
+@pytest.fixture
+def hit_and_run_case(stat_rng):
+    sub = _sub(4, 2, seed=stat_rng("subspace"))
     dom = asub.active_domain(sub)
     y = 0.35 * dom.vertices[1] + 0.2 * dom.vertices[4]
     chains, n_draws = 20, 200
-    res = asub.inverse_map(sub, Y=np.tile(y, (chains, 1)), n_draws=n_draws, thin=10, rng=20261028)
+    res = asub.inverse_map(
+        sub, Y=np.tile(y, (chains, 1)), n_draws=n_draws, thin=10, rng=stat_rng("chains")
+    )
     return sub, y, res
 
 
@@ -132,17 +137,17 @@ def test_hit_and_run_feasible(hit_and_run_case):
     np.testing.assert_allclose(res.X @ sub.W1, np.tile(y, (res.X.shape[0], 1)), atol=1e-10)
 
 
-def test_hit_and_run_without_thinning_warns():
-    sub = _sub(4, 2, seed=21)
+def test_hit_and_run_without_thinning_warns(stat_rng):
+    sub = _sub(4, 2, seed=stat_rng("subspace"))
     with pytest.warns(asub.AccuracyWarning) as rec:
-        asub.inverse_map(sub, Y=np.zeros((1, 2)), n_draws=10, thin=1, rng=1)
+        asub.inverse_map(sub, Y=np.zeros((1, 2)), n_draws=10, thin=1, rng=stat_rng("chains"))
     assert [w.message.code for w in rec] == ["accuracy.correlated_draws"]
 
 
-def test_hit_and_run_higher_d_mean():
+def test_hit_and_run_higher_d_mean(stat_rng):
     """d = 4: the fiber at y = 0 is symmetric about 0, so the draws have mean 0."""
-    sub = _sub(6, 2, seed=5)
-    res = asub.inverse_map(sub, Y=np.zeros((10, 2)), n_draws=200, rng=3)
+    sub = _sub(6, 2, seed=stat_rng("subspace"))
+    res = asub.inverse_map(sub, Y=np.zeros((10, 2)), n_draws=200, rng=stat_rng("chains"))
     Z = res.Z
     se = Z.std(axis=0) / np.sqrt(Z.shape[0])
     assert np.all(np.abs(Z.mean(axis=0)) <= 10 * se)  # loose: draws within a chain are correlated
@@ -154,12 +159,12 @@ def test_hit_and_run_higher_d_mean():
 # ---------------------------------------------------------------------------
 
 
-def test_exact_interval_uniform_ks():
-    sub = _sub(3, 2, seed=7)
+def test_exact_interval_uniform_ks(stat_rng):
+    sub = _sub(3, 2, seed=stat_rng("subspace"))
     dom = asub.active_domain(sub)
     W1, w2 = sub.W1, sub.W2[:, 0]
     for k, y in enumerate([0.3 * dom.vertices[0], 0.7 * dom.vertices[2] + 0.1 * dom.vertices[3]]):
-        res = asub.inverse_map(sub, Y=y[None, :], n_draws=2000, rng=100 + k)
+        res = asub.inverse_map(sub, Y=y[None, :], n_draws=2000, rng=stat_rng(f"rep{k}"))
         s = W1 @ y
         a, c = (-1 - s) / w2, (1 - s) / w2
         lo, hi = np.max(np.minimum(a, c)), np.min(np.maximum(a, c))
@@ -174,12 +179,12 @@ def test_exact_interval_uniform_ks():
 # ---------------------------------------------------------------------------
 
 
-def test_gaussian_conditional(gaussian_space):
-    space = gaussian_space(4, seed=2)
-    sub = _sub(4, 2, space=space)
-    gen = np.random.default_rng(4)
+def test_gaussian_conditional(gaussian_space, stat_rng):
+    space = gaussian_space(4, seed=stat_rng("space"))
+    sub = _sub(4, 2, seed=stat_rng("subspace"), space=space)
+    gen = np.random.default_rng(stat_rng("targets"))
     Y = gen.standard_normal((500, 2))
-    res = asub.inverse_map(sub, Y=Y, n_draws=4, rng=8)
+    res = asub.inverse_map(sub, Y=Y, n_draws=4, rng=stat_rng("draws"))
     Z = res.Z
     for j in range(2):
         assert scipy.stats.kstest(Z[:, j], "norm").pvalue > ALPHA

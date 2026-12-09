@@ -128,8 +128,8 @@ CODES: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "accuracy.degenerate_matrix": (
             "AccuracyWarning",
-            "the estimator's matrix is exactly zero, so the eigenvectors are arbitrary (W = I "
-            "returned)",
+            "the estimator's matrix is exactly zero, or f is constant for an estimator that "
+            "uses f; the eigenvectors are arbitrary (W = I returned)",
         ),
         "accuracy.rank_deficient": (
             "AccuracyWarning",

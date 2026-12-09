@@ -298,6 +298,17 @@ def test_backward_steps_at_the_boundary():
         )
     assert ei.value.code == "input.out_of_space"
     assert {"sample", "direction"} <= set(ei.value.details)
+    assert ei.value.details["coords_on_bound"] == 3
+    assert "no step size avoids this" in ei.value.message
+    assert "finite_difference_gradients" in ei.value.message
+    # an interior sample with h wider than the box: a smaller h does help (R2-04)
+    with pytest.raises(asub.InputError) as ei:
+        sketched_active_subspace(
+            lambda X: X @ a, space=space, k=3, X=np.zeros((1, 3)), design="orthogonal", h=3.0
+        )
+    assert ei.value.details["coords_on_bound"] == 0
+    assert "reduce h" in str(ei.value)
+    assert "no step size" not in str(ei.value)
     G = res.W @ np.diag(3 * res.s) @ res.V.T
     np.testing.assert_allclose(G, np.tile(a[:, None], (1, 3)), rtol=0, atol=1e-9)
 

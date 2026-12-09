@@ -778,3 +778,223 @@ def test_product_space_roundtrip():
     back = asub.load(buf)
     assert back == r
     assert back.space.blocks == r.space.blocks
+
+
+# ---------------------------------------------------------------------------
+# Union decode dispatches on the nested result's type [R6-02]
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("which", ["ReducedModel", "IntegrationResult"])
+def test_union_nested_too_new_surfaces(which):
+    import copy
+
+    from helpers import factories
+
+    d = copy.deepcopy(factories.make(which).to_dict())
+    d["fields"]["surrogate"] = copy.deepcopy(factories.make("PolynomialSurrogate").to_dict())
+    d["fields"]["surrogate"]["schema_version"] = 99
+    with pytest.raises(asub.SchemaError) as e:
+        asub.from_dict(d)
+    assert e.value.code == "schema.too_new"
+
+
+def test_union_nested_real_error_surfaces():
+    import copy
+
+    from helpers import factories
+
+    d = copy.deepcopy(factories.make("ReducedModel").to_dict())
+    d["fields"]["surrogate"]["fields"]["qoi"] = ""
+    with pytest.raises(asub.SchemaError) as e:
+        asub.from_dict(d)
+    assert e.value.code == "schema.invalid"
+    assert "matches no member" not in e.value.message
+
+
+def test_union_unknown_type_still_matches_no_member():
+    import copy
+
+    from helpers import factories
+
+    d = copy.deepcopy(factories.make("ReducedModel").to_dict())
+    d["fields"]["surrogate"]["type"] = "SubspaceResult"
+    with pytest.raises(asub.SchemaError) as e:
+        asub.from_dict(d)
+    assert e.value.code == "schema.invalid"
+
+
+# ---------------------------------------------------------------------------
+# load hardening [R6-05]
+# ---------------------------------------------------------------------------
+
+
+def _npz_members(res=None):
+    import zipfile
+
+    buf = io.BytesIO()
+    (res or _make()).save(buf)
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as z:
+        return {n: z.read(n) for n in z.namelist()}
+
+
+def _build_zip(members, compression=None):
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression or zipfile.ZIP_STORED) as z:
+        for n, v in members.items():
+            z.writestr(n, v)
+    out.seek(0)
+    return out
+
+
+def _npy_bytes(a):
+    b = io.BytesIO()
+    np.save(b, a, allow_pickle=True)
+    return b.getvalue()
+
+
+def test_load_deflate_bomb_rejected_quickly():
+    import time
+    import tracemalloc
+    import zipfile
+
+    members = _npz_members()
+    members["bomb.npy"] = _npy_bytes(np.zeros(50_000_000))
+    data = _build_zip(members, zipfile.ZIP_DEFLATED)
+    assert len(data.getvalue()) < 2_000_000
+    tracemalloc.start()
+    t = time.perf_counter()
+    try:
+        with pytest.raises(asub.SchemaError) as e:
+            asub.load(data)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert e.value.code == "schema.invalid"
+    assert peak < 50e6
+    assert time.perf_counter() - t < 5
+
+
+def test_load_deep_meta_is_schema_error():
+    members = _npz_members()
+    members["__meta__.npy"] = _npy_bytes(np.array("[" * 100000))
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(_build_zip(members))
+    assert e.value.code == "schema.invalid"
+
+
+def test_load_moderately_deep_meta_is_schema_error():
+    members = _npz_members()
+    members["__meta__.npy"] = _npy_bytes(np.array("[" * 200 + "]" * 200))
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(_build_zip(members))
+    assert e.value.code == "schema.invalid"
+
+
+def test_load_deep_reference_nesting_is_schema_error():
+    members = _npz_members()
+    meta = json.loads(str(np.load(io.BytesIO(members["__meta__.npy"]))[()]))
+    deep: object = {"__npz__": "a0"}
+    for _ in range(500):
+        deep = [deep]
+    meta["fields"]["W"] = deep
+    members["__meta__.npy"] = _npy_bytes(np.array(json.dumps(meta)))
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(_build_zip(members))
+    assert e.value.code == "schema.invalid"
+
+
+def test_load_header_size_mismatch_rejected():
+    members = _npz_members()
+    hdr = io.BytesIO()
+    np.lib.format.write_array_header_1_0(
+        hdr, {"descr": "<f8", "fortran_order": False, "shape": (2**37,)}
+    )
+    members["a0.npy"] = hdr.getvalue()
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(_build_zip(members))
+    assert e.value.code == "schema.invalid"
+
+
+def test_load_ignores_unreferenced_member():
+    members = _npz_members()
+    members["extra.npy"] = _npy_bytes(np.arange(5.0))
+    assert asub.load(_build_zip(members)) == _make()
+
+
+def test_load_non_string_reference_rejected():
+    members = _npz_members()
+    meta = json.loads(str(np.load(io.BytesIO(members["__meta__.npy"]))[()]))
+    meta["fields"]["W"] = {"__npz__": ["a0"]}
+    members["__meta__.npy"] = _npy_bytes(np.array(json.dumps(meta)))
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(_build_zip(members))
+    assert e.value.code == "schema.invalid"
+
+
+def _poly_members():
+    space = asub.Uniform.reference(3)
+    X = space.sample(30, rng=0)
+    s = asub.fit_surrogate(
+        X=X, f=X @ [1.0, 0.5, 0.1], space=space, subspace=None, kind="poly", degree=2
+    )
+    members = _npz_members(s)
+    meta = json.loads(str(np.load(io.BytesIO(members["__meta__.npy"]))[()]))
+    return members, meta
+
+
+def _with_meta(members, meta):
+    out = dict(members)
+    out["__meta__.npy"] = _npy_bytes(np.array(json.dumps(meta)))
+    return _build_zip(out)
+
+
+@pytest.mark.parametrize("degree", [10**4, 2**70])
+def test_load_huge_polynomial_degree_is_fast_schema_error(degree):
+    """Review of R6-05: a file claiming a huge degree is rejected before the index set is
+    enumerated (it used to hang).
+    """
+    import time
+
+    members, meta = _poly_members()
+    meta["fields"]["degree"] = degree
+    t = time.perf_counter()
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(_with_meta(members, meta))
+    assert e.value.code == "schema.invalid"
+    assert time.perf_counter() - t < 5
+
+
+@pytest.mark.parametrize("bad", [[], {}, 3])
+def test_load_malformed_field_type_is_schema_error(bad):
+    """Review of R6-05: a field of the wrong JSON type raises schema.invalid, not TypeError."""
+    members, meta = _poly_members()
+    meta["fields"]["space"]["type"] = bad
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(_with_meta(members, meta))
+    assert e.value.code == "schema.invalid"
+
+
+def test_load_spoofed_zip_sizes_rejected():
+    """Review of R6-05: zip sizes that claim more bytes than the archive holds are rejected."""
+    import struct
+
+    members = _npz_members()
+    members["extra.npy"] = _npy_bytes(np.zeros(4))
+    b = bytearray(_build_zip(members).getvalue())
+    name, huge = b"extra.npy", 2**32 - 1
+    for sig, off_name, off_size, base in (
+        (b"PK\x03\x04", 26, 18, 30),
+        (b"PK\x01\x02", 28, 20, 46),
+    ):
+        i = b.find(sig)
+        while i >= 0:
+            n = struct.unpack_from("<H", b, i + off_name)[0]
+            if bytes(b[i + base : i + base + n]) == name:
+                struct.pack_into("<II", b, i + off_size, huge, huge)
+            i = b.find(sig, i + 4)
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(io.BytesIO(bytes(b)))
+    assert e.value.code == "schema.invalid"

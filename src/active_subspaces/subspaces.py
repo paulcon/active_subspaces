@@ -480,6 +480,10 @@ class _EstimatorBase:
 
     def _decompose(self, d: _Arrays, notes: dict[str, Any]) -> tuple[_F64, _F64]:
         m = d.Sigma.shape[0]
+        if "f" in self.requires and d.f is not None and float(np.ptp(d.f[d.w > 0])) == 0.0:
+            # a constant f carries no information: degenerate, as for a zero matrix [R1-02]
+            notes["degenerate"] = True
+            return np.zeros(m), np.eye(m)
         with np.errstate(
             over="ignore", invalid="ignore", divide="ignore", under="ignore"
         ):  # non-finite C raises below
@@ -806,8 +810,9 @@ class OLS(_EstimatorBase):
 
     def _decompose(self, d: _Arrays, notes: dict[str, Any]) -> tuple[_F64, _F64]:
         lam, W = _EstimatorBase._decompose(self, d, notes)
-        u = notes.pop("_u")
-        if float(W[:, 0] @ u) < 0.0:  # the published signed direction u / ||u|| [D-195]
+        u = notes.pop("_u", None)  # absent when the base class returned early (constant f)
+        # the published signed direction u / ||u|| [D-195]
+        if u is not None and float(W[:, 0] @ u) < 0.0:
             W[:, 0] = -W[:, 0]
         return lam, W
 
@@ -1380,6 +1385,10 @@ class OPG(_EstimatorBase):
         _v.min_samples(M, m + 1, self.name)
         Md = _distinct_locations(d.X)[0].shape[0]
         _v.min_samples(Md, m + 1, "opg (distinct locations)")
+        self._check_p(m, Md)
+
+    def _check_p(self, m: int, Md: int) -> None:
+        """Require ``m + 1 <= p <= Md``, with ``Md`` the number of distinct points."""
         if self.p is not None and not (m + 1 <= self.p <= Md):
             raise InputError(
                 f"p: expected an integer in [{m + 1}, {Md}] (m + 1 to the number of distinct "
@@ -2313,7 +2322,8 @@ def _warn_accuracy(name: str, main: dict[str, Any], reps: list[dict[str, Any]]) 
     if main.get("degenerate") or n_deg:
         _warn(
             AccuracyWarning,
-            f"{name}: the estimator's matrix is exactly zero; eigenvectors are arbitrary (W = I)",
+            f"{name}: the estimator's matrix is exactly zero, or f is constant; eigenvectors are "
+            "arbitrary (W = I)",
             code="accuracy.degenerate_matrix",
             details={"estimator": name, "data": bool(main.get("degenerate")), "replicates": n_deg},
         )
@@ -2329,6 +2339,28 @@ def _space_mismatch() -> InputError:
         "space: differs from the space of the GradientResult given as grads",
         code="input.parameter",
         details={"param": "space", "reason": "space_mismatch"},
+    )
+
+
+def _same_points(gr: GradientResult, Xn: NDArray[Any], X: Any) -> bool:
+    """Whether a GradientResult was computed at the points ``X`` (R1-05).
+
+    Bitwise, in either coordinate system: ``gr.points`` against ``X`` normalized (the ``X`` the
+    gradients were computed from), or ``gr.points_physical`` against ``X`` as given (that array
+    passed back; ``to_normalized(from_normalized(P))`` can differ from ``P`` in the last bits).
+    """
+    if gr.points.shape != Xn.shape:
+        return False
+    if np.array_equal(gr.points, Xn):
+        return True
+    return bool(np.array_equal(gr.points_physical, np.asarray(X, dtype=np.float64)))
+
+
+def _points_mismatch() -> InputError:
+    return InputError(
+        "grads: the GradientResult was computed at different points than X",
+        code="input.parameter",
+        details={"param": "grads", "reason": "points_mismatch"},
     )
 
 
@@ -2355,6 +2387,8 @@ def _prepare(
                     code="input.size_mismatch",
                     details={"param": "grads", "expected": dd.M, "got": M},
                 )
+            if dd.X is not None and not _same_points(gr, dd.X, X):
+                raise _points_mismatch()
             Xn, Fn, w, digests = dd.X, dd.f, dd.quad_weights, dict(dd.digests)
         else:
             w = _v.quad_weights(quad_weights, M)
@@ -2484,7 +2518,8 @@ def active_subspace(
     AccuracyWarning
         ``accuracy.rank_deficient`` for a rank-deficient least-squares fit
         (OLS, QPHD, OPG); ``accuracy.degenerate_matrix`` if the matrix is
-        exactly zero (``W = I`` is returned); ``accuracy.zero_dimension`` if
+        exactly zero or ``f`` is constant for a value-based estimator (``W = I`` is
+        returned); ``accuracy.zero_dimension`` if
         the ladle chooses 0 (``n = 1`` is used); ``accuracy.unaligned_replicates``
         if a stored eigenvector column has a replicate with
         :math:`|w_j^\top w_j^{(b)}| < 0.5`.

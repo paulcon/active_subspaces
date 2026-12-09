@@ -64,7 +64,11 @@ positive; see [Signs and orientation](#signs-and-orientation) to choose another 
 $(m+1)M$ evaluations with the default forward scheme and never evaluates outside the support of a
 uniform space. The step `h` is relative and in normalized units; its default `1e-6` suits a model
 computed to near machine precision. For a noisy model, choose `h` to balance the truncation error
-$O(h)$ against the rounding error $O(\varepsilon_f/h)$, where $\varepsilon_f$ is the noise level.
+$O(h)$ against the rounding error $O(\varepsilon_f/h)$, where $\varepsilon_f$ is the noise level. If the noise has standard deviation $\sigma$, forward differences also add
+$(\sigma^2/h^2)(I+\mathbf 1\mathbf 1^\top)$ to the estimate of $C$, because every component shares $f(x)$; the
+$\mathbf 1\mathbf 1^\top$ part shows
+up as a spurious all-ones direction (in one check with $\sigma/h=1$ it became $w_1$). Prefer `scheme="central"`
+for noisy models, and check $\lvert w_1^\top\mathbf 1\rvert/\sqrt m$.
 
 ```{code-cell} python
 fd = ac.finite_difference_gradients(wing, X=X[:100])

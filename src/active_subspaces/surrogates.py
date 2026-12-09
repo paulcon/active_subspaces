@@ -678,6 +678,11 @@ def _check_common(r: Any, k_from_fields: int) -> int:
     M: int = r.Y.shape[0]
     _invariant(r.Y.ndim == 2 and M >= 1, "Y must be (M, k)")
     _invariant(r.degree >= 0, "degree must be >= 0")
+    # count before enumerating: a loaded file could claim a huge degree (review of R6-05)
+    _invariant(
+        r.indices.ndim == 2 and math.comb(k + r.degree, k) == r.indices.shape[0],
+        "indices must be the index set of §3.1",
+    )
     idx = _indices(k, r.degree)
     _invariant(
         r.indices.shape == idx.shape and np.array_equal(r.indices, idx),

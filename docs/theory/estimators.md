@@ -295,6 +295,9 @@ tests measure them on exact one-dimensional ridges $f=h(a^\top x)$ with $m=5$ an
 $a\propto(1,2,3,4,5)$: about 3° for QPHD with $h(y)=y^4$, about 4° for SAVE and 5° for pHd with
 $h(y)=y^2$, and about 5° for SS with $h=\exp$. The cell below reproduces the first three. On the cube
 the angle settles at a few degrees; with Gaussian inputs it keeps falling as $M$ grows.
+On the cube SAVE can also put weight on a direction outside the subspace, not only tilt it. For
+$f=z_1+z_2$ on `Uniform.reference(2)` ($M=2\times10^5$, 50 slices), the estimated $C$ has
+$w^\top Cw=0.332$ along the orthogonal direction $w=(1,-1)/\sqrt2$, about $1/3$, while the ridge direction carries about 1; with Gaussian inputs the same quantity is $0.0004$.
 
 ```{code-cell} python
 import warnings

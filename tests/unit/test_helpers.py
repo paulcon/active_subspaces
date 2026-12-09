@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import warnings
 from pathlib import Path
 
@@ -185,3 +186,100 @@ def test_figures_closed():
         assert keep.number in plt.get_fignums()
     finally:
         plt.close(keep)
+
+
+_SEEDED_CALLS = frozenset(
+    {
+        "default_rng",
+        "SeedSequence",
+        "RandomState",
+        "seed",
+        "PCG64",
+        "PCG64DXSM",
+        "MT19937",
+        "Philox",
+        "SFC64",
+    }
+)
+_SEED_KEYWORDS = frozenset({"rng", "seed", "random_state", "entropy"})
+
+
+def _has_int_literal(node: ast.AST) -> bool:
+    """True when the seed expression is built from integer literals: ``5``, ``-5``, ``100 + k``,
+    ``[701, s]``, ``(1, 2)``. A bare name or call (``stat_rng("x")``, ``child``) is not.
+    """
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, int) and not isinstance(node.value, bool)
+    if isinstance(node, ast.UnaryOp):
+        return _has_int_literal(node.operand)
+    if isinstance(node, ast.BinOp):
+        return _has_int_literal(node.left) or _has_int_literal(node.right)
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return any(_has_int_literal(e) for e in node.elts)
+    return False
+
+
+def _literal_seed_sites(tree: ast.AST) -> list[tuple[int, str]]:
+    sites = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            f = node.func
+            name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+            if name in _SEEDED_CALLS and node.args and _has_int_literal(node.args[0]):
+                sites.append((node.lineno, f"{name}({ast.unparse(node.args[0])})"))
+            for kw in node.keywords:
+                if kw.arg in _SEED_KEYWORDS and _has_int_literal(kw.value):
+                    sites.append((kw.value.lineno, f"{kw.arg}={ast.unparse(kw.value)}"))
+        elif isinstance(node, ast.FunctionDef):
+            args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+            if node.name.startswith("test"):
+                for arg in args:
+                    if arg.arg == "seed":  # the fixed ``seed`` fixture of conftest.py
+                        sites.append(
+                            (node.lineno, f"{node.name}({arg.arg}) uses the fixed seed fixture")
+                        )
+            # a helper whose seed-like parameter defaults to an integer literal
+            positional = node.args.posonlyargs + node.args.args
+            pairs = list(
+                zip(
+                    positional[len(positional) - len(node.args.defaults) :],
+                    node.args.defaults,
+                    strict=True,
+                )
+            )
+            pairs += [
+                (a, d)
+                for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults, strict=True)
+                if d
+            ]
+            for arg, default in pairs:
+                if arg.arg in _SEED_KEYWORDS and _has_int_literal(default):
+                    sites.append(
+                        (default.lineno, f"{node.name}({arg.arg}={ast.unparse(default)})")
+                    )
+    return sites
+
+
+def test_statistical_tests_use_stat_rng():
+    """Spec 17 §5.2, [D-159]: statistical tests draw every random input from ``stat_rng``, so the
+    nightly ``--stat-seeds=random`` run re-draws all of them. Nothing is allow-listed: a check that
+    needs a fixed seed belongs in ``acceptance/``.
+
+    Scanned with ``ast`` in ``tests/statistical/*.py``: ``rng=``/``seed=``/``random_state=``/
+    ``entropy=`` keywords and the first argument of ``default_rng``, ``SeedSequence``,
+    ``RandomState``, ``seed`` (``np.random.seed``) and the bit generators (``PCG64``, ``MT19937``,
+    ...) whose value is, or contains in a list, tuple, unary or binary expression, an integer
+    literal (``3``, ``100 + k``, ``[701, s]``); seed-like parameters (``rng``, ``seed``, ...) of
+    any function there that default to such a literal; and test functions that take the fixed
+    ``seed`` fixture as an argument. A seed passed through a variable (``rng=gen``), positionally
+    to another function, or through a module constant is not followed.
+    """
+    files = sorted((Path(__file__).resolve().parents[1] / "statistical").glob("*.py"))
+    assert files
+    found = []
+    for path in files:
+        for lineno, what in _literal_seed_sites(ast.parse(path.read_text(), str(path))):
+            found.append(f"{path.name}:{lineno}: {what}")
+    assert not found, (
+        "literal seeds in tests/statistical (use the stat_rng fixture):\n" + "\n".join(found)
+    )

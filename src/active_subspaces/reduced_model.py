@@ -1036,7 +1036,7 @@ def build_reduced_model(
     .. math::
 
         \lVert f - G(W_1^\top \cdot) \rVert_{L^2(\rho)}
-        \le C_P\, (\lambda_{n+1} + \dots + \lambda_m)^{1/2},
+        \le C_P^{1/2}\, (\lambda_{n+1} + \dots + \lambda_m)^{1/2},
 
     where :math:`C_P` is a Poincaré constant of :math:`\rho` [1]_, [2]_.
     The default model-path sample size is the heuristic
@@ -1174,8 +1174,8 @@ def build_reduced_model(
     m = sp.dim
     if m < 2:
         raise _param(
-            f"space: a reduced model needs m >= 2 inputs, got m = {m}; fit a spec 09 surrogate "
-            "for a function of one input",
+            f"space: a reduced model needs m >= 2 inputs, got m = {m}; for a function of one "
+            "input, call ac.fit_surrogate(X=X, f=f, space=space, subspace=None)",
             "space",
             reason="one_input",
         )
@@ -1259,6 +1259,12 @@ def build_reduced_model(
                     code="input.size_mismatch",
                     details={"param": "grads", "expected": M, "got": int(gr.grads.shape[0])},
                 )
+            if not _subspaces._same_points(gr, xn, X):
+                raise InputError(
+                    "grads: the GradientResult was computed at different points than X",
+                    code="input.parameter",
+                    details={"param": "grads", "reason": "points_mismatch"},
+                )
             Gn = np.array(gr.grads, dtype=np.float64)
             digests["grads"] = _v.digest(gr.grads_physical)
             grads_arg, gsrc = gr, "given"
@@ -1274,6 +1280,11 @@ def build_reduced_model(
     else:
         assert mdl is not None
         M = _default_n_samples(m) if n_samples is None else n_samples
+        if subspace is None:
+            # spec 11 step 1: the estimator's minimum, before any draw or evaluation [R6-04]
+            _v.min_samples(M, est._min_samples(m), est.name)
+            if isinstance(est, _subspaces.OPG):
+                est._check_p(m, M)  # the M sampled points are distinct
         xn = sp.sample(M, rng=s_sample, normalized=True)
         xi = sp.from_normalized(xn)
         w = np.full(M, 1.0 / M)

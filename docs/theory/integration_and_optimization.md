@@ -138,6 +138,10 @@ deviation of $\hat\mu$, with the coverage of $\hat\mu\pm1.96\,\hat\sigma_{\text{
 
 At 50 draws the standard error was within about 10% in these cases. Hit-and-run mixes more slowly
 as $m-n$ grows, so for a large inactive dimension raise `n_mc` or set `thin` above its default.
+The table covers $n=1$ and well-centred fibres only. For $m-n$ near 30 the reported standard error
+can be about 30% low (RMSE 0.141 against a reported 0.100 at $m=30$, $N_{MC}=50$). On thin fibres
+near the zonotope boundary the default burn-in is too short, so the draws themselves are biased.
+Raise `burn_in` and `n_mc` in both cases.
 
 **Total error from replicates.** With $R\ge2$ independent replicates of the whole procedure (design,
 weights and all inactive draws), giving $\hat\mu_1,\dots,\hat\mu_R$, the library reports their mean

@@ -33,7 +33,7 @@ import scipy
 
 from active_subspaces import _validation as _v
 from active_subspaces._version import __version__
-from active_subspaces.errors import SchemaError
+from active_subspaces.errors import ActiveSubspacesError, SchemaError
 from active_subspaces.spaces import Gaussian, InputSpace, Product, Uniform, _space_from_dict
 
 # Developer notes (spec 04)
@@ -661,6 +661,16 @@ def _decode(kind: tuple[Any, ...], value: Any, name: str) -> Any:
     if tag == "result":
         return kind[1].from_dict(value)
     if tag == "union":
+        # A result dict names its type: decode with that member alone, so a real
+        # error (schema.too_new, a failed invariant) is not masked as "no member".
+        if isinstance(value, Mapping) and isinstance(value.get("type"), str):
+            named = [
+                k
+                for k in kind[1]
+                if k[0] == "result" and getattr(k[1], "TYPE", None) == value["type"]
+            ]
+            if len(named) == 1:
+                return _decode(named[0], value, name)
         for k in kind[1]:
             try:
                 return _decode(k, value, name)
@@ -1223,8 +1233,9 @@ def load(file: str | os.PathLike[str] | BinaryIO) -> Result:
 
     Notes
     -----
-    The file is read with ``numpy.load(..., allow_pickle=False)``, so loading
-    an untrusted file never executes code.
+    The file is read without pickle, so loading an untrusted file never executes
+    code. Compressed members are rejected, each member's header must match its
+    size, and only the arrays the metadata refers to are read.
 
     Examples
     --------
@@ -1245,39 +1256,122 @@ def load(file: str | os.PathLike[str] | BinaryIO) -> Result:
     return _load_from(file)
 
 
+_MAX_META_DEPTH = 64
+
+
+def _collect_refs(obj: Any, refs: set[str], depth: int = 0) -> None:
+    """Add every ``{"__npz__": key}`` key in ``obj`` to ``refs``; nesting is limited."""
+    if depth > _MAX_META_DEPTH:
+        raise _invalid("result file nested too deeply")
+    if isinstance(obj, dict):
+        if set(obj) == {"__npz__"}:
+            key = obj["__npz__"]
+            if not isinstance(key, str):
+                raise _invalid(f"array reference must be a string, got {key!r}")
+            refs.add(key)
+            return
+        for v in obj.values():
+            _collect_refs(v, refs, depth + 1)
+    elif isinstance(obj, list):
+        for v in obj:
+            _collect_refs(v, refs, depth + 1)
+
+
+def _inject_arrays(obj: Any, arrays: Mapping[str, np.ndarray], depth: int = 0) -> Any:
+    if depth > _MAX_META_DEPTH:
+        raise _invalid("result file nested too deeply")
+    if isinstance(obj, dict):
+        if set(obj) == {"__npz__"}:
+            return arrays[obj["__npz__"]]
+        return {k: _inject_arrays(v, arrays, depth + 1) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_inject_arrays(v, arrays, depth + 1) for v in obj]
+    return obj
+
+
+def _npy_header(f: Any, info: Any) -> tuple[tuple[int, ...], bool, np.dtype[Any]]:
+    """Read and check the ``.npy`` header of the stored member open as ``f``.
+
+    ``save`` writes uncompressed numeric, bool or unicode arrays, so ``prod(shape) *
+    itemsize`` bytes must follow the header. A member that claims another size, or
+    holds objects, is rejected before any data is read.
+    """
+    fmt = np.lib.format
+    version = fmt.read_magic(f)
+    if version == (1, 0):
+        shape, fortran, dtype = fmt.read_array_header_1_0(f)
+    elif version == (2, 0):
+        shape, fortran, dtype = fmt.read_array_header_2_0(f)
+    else:
+        raise _invalid(f"member {info.filename!r}: unsupported .npy version {version}")
+    if dtype.hasobject:
+        raise _invalid(f"member {info.filename!r}: object arrays are not allowed")
+    if info.file_size - f.tell() != math.prod(shape) * dtype.itemsize:
+        raise _invalid(f"member {info.filename!r}: header does not match the data size")
+    return shape, fortran, dtype
+
+
+def _read_member(zf: Any, info: Any) -> np.ndarray:
+    with zf.open(info) as f:
+        shape, fortran, dtype = _npy_header(f, info)
+        count = math.prod(shape)
+        data = np.frombuffer(f.read(count * dtype.itemsize), dtype=dtype, count=count)
+        return data.reshape(shape, order="F" if fortran else "C").copy()
+
+
 def _load_from(fh: BinaryIO) -> Result:
     import zipfile
 
     try:
-        npz = np.load(fh, allow_pickle=False)
-    except (ValueError, zipfile.BadZipFile, EOFError) as exc:
+        zf = zipfile.ZipFile(fh)
+    except (zipfile.BadZipFile, EOFError, ValueError) as exc:
         raise _invalid(f"not a valid result file ({exc})") from exc
-    if not isinstance(npz, np.lib.npyio.NpzFile):
-        raise _invalid("not an .npz archive")
-    with npz:
+    with zf:
         try:
-            if "__meta__" not in npz.files:
+            assert zf.fp is not None
+            pos = zf.fp.tell()
+            size = zf.fp.seek(0, 2)
+            zf.fp.seek(pos)
+            members: dict[str, Any] = {}
+            for info in zf.infolist():
+                if not info.filename.endswith(".npy"):
+                    continue
+                if info.compress_type != zipfile.ZIP_STORED or info.flag_bits & 0x1:
+                    raise _invalid("compressed members are not written by save")
+                if (
+                    info.compress_size != info.file_size
+                    or info.header_offset + info.compress_size > size
+                ):
+                    raise _invalid(f"member {info.filename!r}: sizes do not fit the archive")
+                members[info.filename[:-4]] = info
+            if "__meta__" not in members:
                 raise _invalid("missing __meta__ entry")
-            meta_arr = npz["__meta__"]
+            meta_arr = _read_member(zf, members["__meta__"])
             if meta_arr.ndim != 0 or meta_arr.dtype.kind != "U":
                 raise _invalid("__meta__ must be a 0-d unicode array")
-            meta = json.loads(str(meta_arr[()]))
-            arrays = {k: npz[k] for k in npz.files if k != "__meta__"}
-        except (ValueError, zipfile.BadZipFile, EOFError, KeyError) as exc:
-            if isinstance(exc, SchemaError):
-                raise
-            raise _invalid(f"cannot read result file ({exc})") from exc
-
-    def inject(obj: Any) -> Any:
-        if isinstance(obj, dict):
-            if set(obj) == {"__npz__"}:
-                key = obj["__npz__"]
-                if key not in arrays:
+            try:
+                meta = json.loads(str(meta_arr[()]))
+            except RecursionError as exc:
+                raise _invalid("result file nested too deeply") from exc
+            refs: set[str] = set()
+            _collect_refs(meta, refs)
+            for key in sorted(refs):
+                if key == "__meta__" or key not in members:
                     raise _invalid(f"missing array {key!r}")
-                return arrays[key]
-            return {k: inject(v) for k, v in obj.items()}
-        if isinstance(obj, list):
-            return [inject(v) for v in obj]
-        return obj
-
-    return from_dict(inject(meta))
+            # Every header is checked (cheap); only referenced members are read.
+            for key, info in members.items():
+                if key not in refs and key != "__meta__":
+                    with zf.open(info) as f:
+                        _npy_header(f, info)
+            arrays = {key: _read_member(zf, members[key]) for key in sorted(refs)}
+        except SchemaError:
+            raise
+        except (ValueError, zipfile.BadZipFile, EOFError, KeyError, NotImplementedError) as exc:
+            raise _invalid(f"cannot read result file ({exc})") from exc
+    try:
+        return from_dict(_inject_arrays(meta, arrays))
+    except ActiveSubspacesError:
+        raise
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError, ArithmeticError) as exc:
+        # a malformed field that a decoder does not check by type (review of R6-05)
+        raise _invalid(f"invalid result file ({type(exc).__name__}: {exc})") from exc

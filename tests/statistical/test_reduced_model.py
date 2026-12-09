@@ -36,7 +36,13 @@ def test_probability_gaussian_linear(stat_rng):
     a = np.array([1.0, -0.5, 0.25, 2.0, 0.0])
     X = sp.sample(100, rng=stat_rng("data"))
     rm = R.build_reduced_model(
-        space=sp, X=X, f=X @ a, grads=np.tile(a, (100, 1)), surrogate_kind="poly", degree=1, rng=0
+        space=sp,
+        X=X,
+        f=X @ a,
+        grads=np.tile(a, (100, 1)),
+        surrogate_kind="poly",
+        degree=1,
+        rng=stat_rng("build"),
     )
     assert rm.n == 1
     na = float(np.linalg.norm(a))
@@ -76,6 +82,8 @@ def test_average_exp(stat_rng):
     assert res.total_std_error > 0
     assert abs(res.estimate - mu) <= 7.07 * res.total_std_error
     # model=None integrates the surrogate, bitwise as spec 10 does
-    s = R.average(rm, n_nodes=10, rng=3)
-    assert s == I.integrate_surrogate(rm.surrogate, domain=rm.domain, n_nodes=10, rng=3)
+    s = R.average(rm, n_nodes=10, rng=stat_rng("surrogate"))
+    assert s == I.integrate_surrogate(
+        rm.surrogate, domain=rm.domain, n_nodes=10, rng=stat_rng("surrogate")
+    )
     assert math.isfinite(s.estimate)

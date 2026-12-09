@@ -812,3 +812,76 @@ def test_product_space_guard_before_any_work():
     with pytest.raises(asub.UnsupportedError):
         R.build_reduced_model(model=counting, space=sp, n_samples=50, rng=0)
     assert calls == []
+
+
+@pytest.mark.parametrize(("estimator", "m"), [("qphd", 50), ("sir", 2), ("save", 2)])
+def test_min_samples_checked_before_evaluation(estimator, m):
+    """R6-04, spec 11 step 1: the estimator's minimum-sample check runs before any model
+    evaluation, with the same code and message as the late check.
+    """
+    calls = [0]
+
+    def f(X):
+        calls[0] += X.shape[0]
+        return np.sum(X, axis=1) ** 2
+
+    with pytest.raises(InputError) as e:
+        R.build_reduced_model(
+            model=f, space=asub.Uniform.reference(m), estimator=estimator, nboot=0, rng=0
+        )
+    assert e.value.code == "input.too_few_samples"
+    assert e.value.message.startswith(f"{estimator} needs at least")
+    assert calls[0] == 0
+
+
+def test_opg_p_checked_before_evaluation():
+    """R6-04 (review): OPG's p > M, which depends only on (M, m, estimator), is also rejected
+    before any model evaluation.
+    """
+    calls = [0]
+
+    def f(X):
+        calls[0] += X.shape[0]
+        return np.sum(X, axis=1) ** 2
+
+    with pytest.raises(InputError) as e:
+        R.build_reduced_model(
+            model=f,
+            space=asub.Uniform.reference(4),
+            estimator=asub.subspaces.OPG(p=5000),
+            nboot=0,
+            rng=0,
+        )
+    assert e.value.code == "input.parameter"
+    assert e.value.details["param"] == "p"
+    assert calls[0] == 0
+
+
+def test_gradient_result_points_must_match_X():
+    """R1-05 = R6-03: the data path rejects a GradientResult taken at other points than X."""
+    sp = _space()
+    X1, f1, _, _ = _ridge_data(sp, seed=1)
+    X2, _, _, _ = _ridge_data(sp, seed=2)
+    kw = {"space": sp, "n": 1, "surrogate_kind": "poly", "nboot": 0, "rng": 0}
+    gr1 = asub.local_linear_gradients(X=X1, f=f1, space=sp)
+    rm = R.build_reduced_model(X=X1, f=f1, grads=gr1, **kw)
+    assert rm.gradient_source == "given"
+    assert np.array_equal(rm.grads, gr1.grads)
+    gr2 = asub.local_linear_gradients(X=X2, f=f1, space=sp)
+    with pytest.raises(InputError) as e:
+        R.build_reduced_model(X=X1, f=f1, grads=gr2, **kw)
+    assert e.value.code == "input.parameter"
+    assert e.value.details == {"param": "grads", "reason": "points_mismatch"}
+
+
+def test_one_input_message_points_to_a_working_call():
+    """R6-11: the m = 1 message suggests ``fit_surrogate(..., subspace=None)``, which works."""
+    sp1 = asub.Uniform([0.0], [2.0])
+    X = sp1.sample(20, rng=0)
+    f = np.sin(X[:, 0])
+    with pytest.raises(InputError) as e:
+        R.build_reduced_model(space=sp1, X=X, f=f)
+    assert e.value.code == "input.parameter"
+    assert e.value.details["reason"] == "one_input"
+    assert "ac.fit_surrogate(X=X, f=f, space=space, subspace=None)" in e.value.message
+    assert asub.fit_surrogate(X=X, f=f, space=sp1, subspace=None) is not None

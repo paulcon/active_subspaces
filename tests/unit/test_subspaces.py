@@ -569,6 +569,43 @@ def test_gradient_result_space():
     assert e.value.code == "input.size_mismatch"
 
 
+def test_gradient_result_points_must_match_X():
+    """R1-05: a GradientResult taken at other points than X is rejected; matching X is accepted
+    with a bitwise-unchanged result.
+    """
+    space, X, f, _ = _data(space=asub.Gaussian.reference(m))
+    gr = asub.local_linear_gradients(X=X, f=f, space=space)
+    ok = S.active_subspace(grads=gr, X=X, f=f, estimator="asx", n=1)
+    ref = S.active_subspace(grads=gr, estimator="asx", n=1)
+    assert np.array_equal(ok.eigenvalues, ref.eigenvalues)
+    assert np.array_equal(ok.eigenvectors, ref.eigenvectors)
+    X2 = space.sample(X.shape[0], rng=123)
+    assert X2.shape == X.shape
+    with pytest.raises(InputError) as e:
+        S.active_subspace(grads=gr, X=X2, f=f, estimator="asx", n=1)
+    assert e.value.code == "input.parameter"
+    assert e.value.details == {"param": "grads", "reason": "points_mismatch"}
+
+
+def test_gradient_result_points_physical_round_trip():
+    """Review of R1-05: ``gr.points_physical`` passed back as X matches, though
+    ``to_normalized(from_normalized(P))`` differs from P in the last bits for an
+    ill-conditioned covariance (about 1e-12 at condition number 1e8).
+    """
+    gen = np.random.default_rng(1)
+    Q = np.linalg.qr(gen.standard_normal((m, m)))[0]
+    C = Q @ np.diag(np.logspace(0, 8, m)) @ Q.T
+    space = asub.Gaussian(100 * gen.standard_normal(m), C)
+    X = space.sample(60, rng=1)
+    gr = asub.finite_difference_gradients(lambda Z: np.sum(Z**2, axis=1), X=X, space=space)
+    Xp = np.asarray(gr.points_physical)
+    assert not np.array_equal(space.to_normalized(Xp), gr.points)  # the round trip is inexact
+    res = S.active_subspace(grads=gr, X=Xp, f=np.zeros(60) + Xp[:, 0], estimator="asx", n=1)
+    ref = S.active_subspace(grads=gr, estimator="asx", n=1)
+    # ASX then uses the round-tripped X, equal to the stored points up to the last bits
+    np.testing.assert_allclose(res.eigenvalues, ref.eigenvalues, rtol=1e-10)
+
+
 def test_ladle_truncation_large_m():
     m12 = 12
     space = asub.Gaussian.reference(m12)
@@ -854,3 +891,20 @@ def test_validity_one_kind_product(est):
         ]
         assert bool(cells) == (cell == "warn"), (sp.names, est)
         assert all(c["space"] == "product" for c in cells)
+
+
+@pytest.mark.parametrize("estimator", ["ols", "qphd", "sir", "phd", "save", "opg"])
+def test_constant_f_is_degenerate(estimator):
+    """R1-02: a constant f gives zero eigenvalues, W = I and accuracy.degenerate_matrix for the
+    value-based estimators, in the data and (when it hits) in the replicates.
+    """
+    space, X, _, _ = _data(space=asub.Gaussian.reference(m))
+    f = np.full(X.shape[0], 3.7)
+    with pytest.warns(AccuracyWarning, match="f is constant") as rec:
+        res = S.active_subspace(space=space, X=X, f=f, estimator=estimator, n=1, nboot=3, rng=0)
+    assert "accuracy.degenerate_matrix" in _codes(rec)
+    deg = next(w.message for w in rec if w.message.code == "accuracy.degenerate_matrix")
+    assert deg.details["data"] is True
+    assert deg.details["replicates"] == 3
+    assert np.array_equal(res.eigenvalues, np.zeros(m))
+    assert np.array_equal(res.eigenvectors, np.eye(m))
