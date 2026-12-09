@@ -220,7 +220,7 @@ Two ways around this:
   becomes a Gaussian block if the model takes $s$ and computes $r$ itself. The chain rule gives
   $\partial f/\partial s = r\,\partial f/\partial r$. Be aware that the active subspace is then that of
   $f\circ\exp$ in $s$, which can differ from the one in $r$ and can gain spurious directions;
-  declaring the physical space keeps the subspace of the original parametrization.
+  the subspace in $r$ would need a log-normal space, which v1 does not have.
 - **Normalize by hand.** Map each input to its own standard coordinate, compute the normalized
   gradients yourself, and pass them with a reference space. Prefer `Product` when the inputs are
   independent uniform and Gaussian. Under hand normalization the reference space misdescribes

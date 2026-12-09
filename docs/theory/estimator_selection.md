@@ -29,7 +29,7 @@ effective sample size in the tens or below, the intervals under-cover (95% inter
 **No, but you can run the model.** Finite differences give gradients at $(m+1)M$ evaluations
 (forward) or up to $(2m+1)M$ (central), after which AS applies with all its properties, up to the
 finite-difference error. Choose the step $h$ from the noise level of the model. If the model's noise has
-standard deviation $\sigma$, forward differences add $(\sigma^2/h^2)\,\mathbf 1\mathbf 1^\top$ to the estimate of $C$ (every component shares
+standard deviation $\sigma$, forward differences add $(\sigma^2/h^2)(I+\mathbf 1\mathbf 1^\top)$ to the estimate of $C$ (every component shares
 $f(x)$), a spurious all-ones direction that can become $w_1$; prefer `scheme="central"`, and check
 $\lvert w_1^\top\mathbf 1\rvert/\sqrt m$. When $(m+1)M$
 evaluations are too many, sample values only and continue below.
