@@ -1274,6 +1274,9 @@ def build_reduced_model(
     else:
         assert mdl is not None
         M = _default_n_samples(m) if n_samples is None else n_samples
+        if subspace is None:
+            # spec 11 step 1: the estimator's minimum, before any draw or evaluation [R6-04]
+            _v.min_samples(M, est._min_samples(m), est.name)
         xn = sp.sample(M, rng=s_sample, normalized=True)
         xi = sp.from_normalized(xn)
         w = np.full(M, 1.0 / M)

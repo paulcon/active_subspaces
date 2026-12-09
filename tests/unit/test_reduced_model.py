@@ -812,3 +812,23 @@ def test_product_space_guard_before_any_work():
     with pytest.raises(asub.UnsupportedError):
         R.build_reduced_model(model=counting, space=sp, n_samples=50, rng=0)
     assert calls == []
+
+
+@pytest.mark.parametrize(("estimator", "m"), [("qphd", 50), ("sir", 2), ("save", 2)])
+def test_min_samples_checked_before_evaluation(estimator, m):
+    """R6-04, spec 11 step 1: the estimator's minimum-sample check runs before any model
+    evaluation, with the same code and message as the late check.
+    """
+    calls = [0]
+
+    def f(X):
+        calls[0] += X.shape[0]
+        return np.sum(X, axis=1) ** 2
+
+    with pytest.raises(InputError) as e:
+        R.build_reduced_model(
+            model=f, space=asub.Uniform.reference(m), estimator=estimator, nboot=0, rng=0
+        )
+    assert e.value.code == "input.too_few_samples"
+    assert e.value.message.startswith(f"{estimator} needs at least")
+    assert calls[0] == 0
