@@ -314,10 +314,11 @@ Computed values differ from the 2016 code for the same inputs. Each item is eith
   reporting `"optimal"`. At scale $10^4$, 13 of 150 random convex QPs used to be off by up to
   52 times in the objective; now both methods match the exact optimum to about $10^{-14}$ (R5-02).
 - A constrained QP that is unbounded below raises `solver.unbounded` instead of returning a huge
-  point as optimal (R5-03).
+  point as optimal; the test is the recession direction of Frank and Wolfe, with the round-off
+  allowance of the unconstrained case (R5-03).
 - `build_reduced_model` checks the estimator's minimum number of samples before evaluating the
   model, so a too-small default $M$ (e.g. `qphd` at $m=50$) fails after 0 model calls instead of
-  1,197 (R6-04).
+  1,197; OPG's `p` is checked there too (R6-04).
 - `inverse_map` no longer raises `numerical.infeasible_draw` for points just inside the boundary
   of the active domain: the Chebyshev start is repaired until $W_1^\top x=y$ to $10^{-14}$, and a
   point that cannot be repaired raises `input.out_of_domain`. Draws of other points are
@@ -346,8 +347,10 @@ Computed values differ from the 2016 code for the same inputs. Each item is eith
   The history was not rewritten (R-08, D-175).
 - `load` bounds what an untrusted file can cost: compressed members (which `save` never writes)
   are rejected, every member's header must match its size, only the arrays the metadata refers
-  to are read, and deep nesting raises `schema.invalid` instead of `RecursionError`. A 391 KB
-  file used to cost about 1 GB of memory (review 2026-12-08 R6-05).
+  to are read, zip sizes must fit the archive, a polynomial degree is checked against its
+  coefficients before the index set is built, and deep nesting or a field of the wrong type
+  raises `schema.invalid` instead of `RecursionError` or `TypeError`. A 391 KB file used to cost
+  about 1 GB of memory, and a claimed degree of $10^4$ hung (review 2026-12-08 R6-05).
 
 ### Documentation
 
@@ -355,9 +358,10 @@ Computed values differ from the 2016 code for the same inputs. Each item is eith
   carries $C_P^{1/2}$; replicate eigenvectors are stored when `bootstrap_vectors > 0` (D-196);
   reparametrizing to $s=\log r$ gives the active subspace of $f\circ\exp$; on the cube SAVE
   can weight a direction outside the subspace; the integration standard error can be about 30%
-  low on thin fibres or at $m-n\approx30$ (raise `burn_in` and `n_mc`); the bootstrap
-  under-covers with heavy-tailed gradients; forward differences on a noisy model add
-  $(\sigma^2/h^2)\mathbf 1\mathbf 1^\top$ to $C$ (prefer `scheme="central"`); and at an equal
+  low at $m-n\approx30$, and the default burn-in biases the draws on thin fibres (raise `burn_in`
+  and `n_mc`); the bootstrap under-covers with heavy-tailed gradients; forward differences on a
+  noisy model add $(\sigma^2/h^2)(I+\mathbf 1\mathbf 1^\top)$ to $C$ (prefer `scheme="central"`);
+  and at an equal
   budget full gradients usually beat the gradient-free sketch.
 
 ### Tests
