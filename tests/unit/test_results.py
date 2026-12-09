@@ -778,3 +778,47 @@ def test_product_space_roundtrip():
     back = asub.load(buf)
     assert back == r
     assert back.space.blocks == r.space.blocks
+
+
+# ---------------------------------------------------------------------------
+# Union decode dispatches on the nested result's type [R6-02]
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("which", ["ReducedModel", "IntegrationResult"])
+def test_union_nested_too_new_surfaces(which):
+    import copy
+
+    from helpers import factories
+
+    d = copy.deepcopy(factories.make(which).to_dict())
+    d["fields"]["surrogate"] = copy.deepcopy(factories.make("PolynomialSurrogate").to_dict())
+    d["fields"]["surrogate"]["schema_version"] = 99
+    with pytest.raises(asub.SchemaError) as e:
+        asub.from_dict(d)
+    assert e.value.code == "schema.too_new"
+
+
+def test_union_nested_real_error_surfaces():
+    import copy
+
+    from helpers import factories
+
+    d = copy.deepcopy(factories.make("ReducedModel").to_dict())
+    d["fields"]["surrogate"]["fields"]["qoi"] = ""
+    with pytest.raises(asub.SchemaError) as e:
+        asub.from_dict(d)
+    assert e.value.code == "schema.invalid"
+    assert "matches no member" not in e.value.message
+
+
+def test_union_unknown_type_still_matches_no_member():
+    import copy
+
+    from helpers import factories
+
+    d = copy.deepcopy(factories.make("ReducedModel").to_dict())
+    d["fields"]["surrogate"]["type"] = "SubspaceResult"
+    with pytest.raises(asub.SchemaError) as e:
+        asub.from_dict(d)
+    assert e.value.code == "schema.invalid"

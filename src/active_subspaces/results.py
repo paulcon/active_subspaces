@@ -661,6 +661,16 @@ def _decode(kind: tuple[Any, ...], value: Any, name: str) -> Any:
     if tag == "result":
         return kind[1].from_dict(value)
     if tag == "union":
+        # A result dict names its type: decode with that member alone, so a real
+        # error (schema.too_new, a failed invariant) is not masked as "no member".
+        if isinstance(value, Mapping) and isinstance(value.get("type"), str):
+            named = [
+                k
+                for k in kind[1]
+                if k[0] == "result" and getattr(k[1], "TYPE", None) == value["type"]
+            ]
+            if len(named) == 1:
+                return _decode(named[0], value, name)
         for k in kind[1]:
             try:
                 return _decode(k, value, name)
