@@ -17,6 +17,7 @@ only built-in backend; another one is any object with the methods of
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass, replace
 from typing import Any, Protocol, runtime_checkable
@@ -43,7 +44,7 @@ _QP_METHODS = ("slsqp", "trust-constr")
 _SCIPY_ERRORS = (ValueError, ArithmeticError, np.linalg.LinAlgError)
 _KKT_TOL = 1e-3  # KKT residual of the scaled QP below which "optimal" is accepted (R5-02)
 _NEAR_ACTIVE = (1e-3, 1e-1)  # relative-slack windows of the active-set polish (R5-02)
-_RECESSION_TOL = 1e-9  # g @ d below -this on the scaled QP means unbounded (R5-03)
+_RECESSION_TOL = 1e-9  # g @ d / |g|_inf below -this means unbounded (R5-03)
 
 _F64 = NDArray[np.float64]
 
@@ -433,31 +434,42 @@ def _constraint_rows(p: _Problem) -> tuple[_F64, _F64, _F64, _F64]:
 def _kkt_residual(p: _Problem, v: _F64) -> float:
     """KKT residual of a feasible ``v`` for the (scaled) QP ``p``.
 
-    The multipliers come from a nonnegative least-squares fit of ``-(Hv + g)`` by the
-    normals of the equalities and of the near-active inequalities, those with slack at most
-    ``_NEAR_ACTIVE[0] * (1 + |rhs|)``. The residual is the larger of the stationarity misfit,
-    relative to ``max(1, |Hv + g|)``, and the complementarity ``max(lambda_i * slack_i)``.
+    The multipliers come from a nonnegative least-squares fit of ``-(Hv + g)`` by the normals
+    of the equalities and of the near-active inequalities: first those with slack at most
+    ``1e-8 (1 + |rhs|)``, then, if that leaves a larger residual, those within
+    ``_NEAR_ACTIVE[0] (1 + |rhs|)``. For each set the residual is the larger of the
+    stationarity misfit and the complementarity ``max(lambda_i slack_i / (1 + |rhs_i|))``,
+    both relative to ``max(|Hv|_inf, |g|_inf)``, so it does not depend on the scale of ``g``.
     """
     assert p.H is not None
     grad = p.H @ v + p.c
+    scale = max(
+        float(np.max(np.abs(p.H @ v), initial=0.0)), float(np.max(np.abs(p.c), initial=0.0))
+    )
+    if scale == 0.0:
+        return 0.0
     N_ub, r_ub, N_eq, _ = _constraint_rows(p)
     slack = r_ub - N_ub @ v
-    near = slack <= _NEAR_ACTIVE[0] * (1.0 + np.abs(r_ub))
-    N = np.vstack([N_ub[near], N_eq])
-    n_ub = int(near.sum())
-    scale = max(1.0, float(np.max(np.abs(grad), initial=0.0)))
-    if N.shape[0] == 0:
-        return float(np.max(np.abs(grad), initial=0.0)) / scale
-    lower = np.concatenate([np.zeros(n_ub), np.full(N_eq.shape[0], -np.inf)])
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        fit = scipy.optimize.lsq_linear(
-            N.T, -grad, bounds=(lower, np.full(N.shape[0], np.inf)), method="bvls"
-        )
-    lam = np.asarray(fit.x, dtype=np.float64)
-    stat = float(np.max(np.abs(grad + N.T @ lam), initial=0.0)) / scale
-    comp = float(np.max(lam[:n_ub] * np.maximum(slack[near], 0.0), initial=0.0))
-    return max(stat, comp)
+    rel = np.maximum(slack, 0.0) / (1.0 + np.abs(r_ub))
+    best = math.inf
+    for window in (1e-8, _NEAR_ACTIVE[0]):
+        near = rel <= window
+        N = np.vstack([N_ub[near], N_eq])
+        n_ub = int(near.sum())
+        if N.shape[0] == 0:
+            best = min(best, float(np.max(np.abs(grad), initial=0.0)) / scale)
+            continue
+        lower = np.concatenate([np.zeros(n_ub), np.full(N_eq.shape[0], -np.inf)])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fit = scipy.optimize.lsq_linear(
+                N.T, -grad, bounds=(lower, np.full(N.shape[0], np.inf)), method="bvls"
+            )
+        lam = np.asarray(fit.x, dtype=np.float64)
+        stat = float(np.max(np.abs(grad + N.T @ lam), initial=0.0)) / scale
+        comp = float(np.max(lam[:n_ub] * rel[near], initial=0.0)) / scale
+        best = min(best, max(stat, comp))
+    return best
 
 
 def _polish(p: _Problem, v: _F64, tol: float) -> _F64 | None:
@@ -465,7 +477,8 @@ def _polish(p: _Problem, v: _F64, tol: float) -> _F64 | None:
 
     For each window in ``_NEAR_ACTIVE`` the active set starts as the inequalities with slack at
     most ``window * (1 + |rhs|)``, plus the equalities; the inequality with the most negative
-    multiplier is dropped until all are nonnegative. A point that solves that KKT system to
+    multiplier is dropped until all are nonnegative, and the one with the largest slack while the
+    system is inconsistent. A point that solves that KKT system to
     ``1e-12``, is feasible to ``tol`` and has nonnegative multipliers satisfies the KKT
     conditions of the whole convex QP, so it is a global minimizer.
     """
@@ -489,16 +502,21 @@ def _polish(p: _Problem, v: _F64, tol: float) -> _F64 | None:
                 active = np.delete(active, int(np.argmin(lam)))
                 continue
             resid = float(np.max(np.abs(K @ sol - rhs), initial=0.0))
-            if resid <= 1e-12 * max(1.0, float(np.max(np.abs(rhs), initial=0.0))) and (
-                _violation(p, w) <= tol
-            ):
+            if resid > 1e-12 * max(1.0, float(np.max(np.abs(rhs), initial=0.0))):
+                # inconsistent system (e.g. near-parallel rows with different rhs): drop the
+                # active inequality with the largest slack and try again
+                if active.size == 0:
+                    break
+                active = np.delete(active, int(np.argmax(slack[active])))
+                continue
+            if _violation(p, w) <= tol:
                 return np.asarray(w, dtype=np.float64)
             break
     return None
 
 
 def _recession_descent(p: _Problem) -> float:
-    """Return min ``g @ d`` over recession directions ``d`` with ``Hd = 0``, ``|d|_inf <= 1``.
+    """Return min ``g @ d / |g|_inf`` over recession ``d`` with ``Hd = 0``, ``|d|_inf <= 1``.
 
     A convex QP with a feasible point is unbounded below exactly when this is negative
     (Frank-Wolfe). Returns 0.0 when ``H`` is nonsingular.
@@ -515,10 +533,15 @@ def _recession_descent(p: _Problem) -> float:
     b_ub = np.concatenate([np.zeros(N_ub.shape[0]), np.ones(k), np.ones(k)])
     A_eq = N_eq @ null if N_eq.shape[0] else None
     b_eq = np.zeros(N_eq.shape[0]) if N_eq.shape[0] else None
+    # the sign of min g.d does not depend on the size of g: normalize it, so a small g next
+    # to a large H is not lost against the tolerance
+    gmax = float(np.max(np.abs(p.c), initial=0.0))
+    if gmax == 0.0:
+        return 0.0
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = scipy.optimize.linprog(
-            null.T @ p.c,
+            null.T @ (p.c / gmax),
             A_ub=A_ub,
             b_ub=b_ub,
             A_eq=A_eq,
@@ -745,13 +768,16 @@ class ScipyBackend:
         Hs, gs = Hm / sigma, gv / sigma
         ps = replace(p, H=Hs, c=gs)
         descent = _recession_descent(ps)
-        if descent < -_RECESSION_TOL:
+        # in the units of g: as for the unconstrained step, a descent of at most
+        # 1e-8 max(1, |g|_inf) along a unit recession direction is round-off, not unboundedness
+        gmax = float(np.max(np.abs(gv), initial=0.0))
+        if descent < -_RECESSION_TOL and -descent * gmax > 1e-8 * max(1.0, gmax):
             return SolverOutput(
                 None,
                 None,
                 "unbounded",
-                f"QP is unbounded below: a recession direction d with Hd = 0 has "
-                f"g @ d = {sigma * descent:.3g} < 0",
+                "QP is unbounded below: a recession direction d with Hd = 0, |d|_inf <= 1 has "
+                f"g @ d / |g|_inf = {descent:.3g} < 0",
                 None,
             )
         order = (self.qp_method, _QP_METHODS[1 - _QP_METHODS.index(self.qp_method)])

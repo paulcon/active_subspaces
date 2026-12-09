@@ -189,8 +189,18 @@ def test_qp_random_bounds_and_equality(backend):
         (np.zeros((1, 1)), [-1.0], {"A_ub": [[-1.0]], "b_ub": [0.0]}),
         (np.diag([1.0, 0.0]), [0.0, -1.0], {"A_ub": [[0.0, -1.0]], "b_ub": [0.0]}),
         (np.zeros((2, 2)), [1.0, -1.0], {"bounds": [[0.0, np.inf], [-np.inf, np.inf]]}),
+        (np.diag([1e10, 0.0]), [0.0, -1.0], {"A_ub": [[1.0, 0.0]], "b_ub": [5.0]}),
+        (np.diag([1e6, 0.0]), [0.0, -1e-3], {"A_ub": [[1.0, 0.0]], "b_ub": [5.0]}),
+        (np.ones((2, 2)), [1.0, -1.0], {"bounds": [[-np.inf, np.inf], [0.0, np.inf]]}),
     ],
-    ids=["H0-halfline", "singular-H", "free-coordinate"],
+    ids=[
+        "H0-halfline",
+        "singular-H",
+        "free-coordinate",
+        "small-g-large-H",
+        "small-g-large-H-2",
+        "rank-one-H",
+    ],
 )
 def test_qp_unbounded_below(backend, H, g, kwargs):
     """R5-03: a constrained QP that is unbounded below raises solver.unbounded."""
@@ -206,3 +216,24 @@ def test_qp_singular_hessian_bounded():
     assert out.objective == pytest.approx(-5.0, rel=F8)
     out = solvers.solve_qp(np.diag([1.0, 0.0]), [-1.0, 0.0], A_ub=[[0.0, -1.0]], b_ub=[0.0])
     assert out.objective == pytest.approx(-0.5, rel=F8)
+
+
+@pytest.mark.parametrize("eps", [1e-4, 5e-4, 1e-3, 2e-3, 2.9e-3])
+@pytest.mark.parametrize("s", [1.0, 10.0, 100.0])
+def test_qp_near_parallel_redundant_constraints(backend, eps, s):
+    """Review of R5-02: a redundant row parallel to an active one with a slightly larger rhs
+    does not make the optimality check reject the correct answer.
+    """
+    A = [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 1.0]]
+    b = s * np.array([1.0, 1.0, 2.0, 2.0 + eps])
+    out = solvers.solve_qp(1e-6 * np.eye(2), [-1.0, -1.0], A_ub=A, b_ub=b, backend=backend)
+    np.testing.assert_allclose(out.x, [s, s], rtol=1e-8)
+
+
+def test_qp_nearly_singular_but_bounded():
+    """An eigenvalue of 1e-13 relative is treated as zero, but a null-space part of g below
+    1e-8 max(1, |g|) is round-off, as in the unconstrained step: the QP is solved, not
+    reported unbounded.
+    """
+    out = solvers.solve_qp(np.diag([1.0, 1e-13]), [0.0, -1e-13], A_ub=[[1.0, 0.0]], b_ub=[5.0])
+    assert out.status == "optimal"
