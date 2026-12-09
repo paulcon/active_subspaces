@@ -614,17 +614,27 @@ def sketched_active_subspace(
             both = out & np.any(np.abs(back[:, :, u]) > 1.0, axis=2)
             if both.any():
                 i, j = (int(v) for v in np.argwhere(both)[0])
+                xi, ej = Xn[i, u], E[i, u, j]
+                # every h > 0 fails when the direction points out through a face of the box
+                # the sample lies on, both forward and backward (an edge or a vertex)
+                fwd = np.any(((xi == 1.0) & (ej > 0)) | ((xi == -1.0) & (ej < 0)))
+                bwd = np.any(((xi == 1.0) & (ej < 0)) | ((xi == -1.0) & (ej > 0)))
+                advice = (
+                    "the sample lies on faces of the box that this direction leaves both ways, "
+                    "so no step size avoids this (spec 14); move the sample off the boundary or "
+                    "use finite_difference_gradients"
+                    if fwd and bwd
+                    else "reduce h"
+                )
                 raise InputError(
                     f"forward and backward difference points of sample {i}, direction {j} both "
-                    "leave the support: the sample lies on a face of the box where this direction "
-                    "leaves the support both ways; no step size avoids this (spec 14). Move the "
-                    "sample off the boundary or use finite_difference_gradients",
+                    f"leave the support: {advice}",
                     code="input.out_of_space",
                     details={
                         "param": "h",
                         "sample": i,
                         "direction": j,
-                        "coords_on_bound": int(np.count_nonzero(np.abs(Xn[i, u]) == 1.0)),
+                        "coords_on_bound": int(np.count_nonzero(np.abs(xi) == 1.0)),
                     },
                 )
             P = np.where(out[:, :, None], back, P)
