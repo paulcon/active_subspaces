@@ -1174,8 +1174,8 @@ def build_reduced_model(
     m = sp.dim
     if m < 2:
         raise _param(
-            f"space: a reduced model needs m >= 2 inputs, got m = {m}; fit a spec 09 surrogate "
-            "for a function of one input",
+            f"space: a reduced model needs m >= 2 inputs, got m = {m}; for a function of one "
+            "input, call ac.fit_surrogate(X=X, f=f, space=space, subspace=None)",
             "space",
             reason="one_input",
         )

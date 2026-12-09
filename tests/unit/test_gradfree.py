@@ -298,6 +298,9 @@ def test_backward_steps_at_the_boundary():
         )
     assert ei.value.code == "input.out_of_space"
     assert {"sample", "direction"} <= set(ei.value.details)
+    assert ei.value.details["coords_on_bound"] == 3
+    assert "no step size avoids this" in ei.value.message
+    assert "finite_difference_gradients" in ei.value.message
     G = res.W @ np.diag(3 * res.s) @ res.V.T
     np.testing.assert_allclose(G, np.tile(a[:, None], (1, 3)), rtol=0, atol=1e-9)
 

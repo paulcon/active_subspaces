@@ -849,3 +849,16 @@ def test_gradient_result_points_must_match_X():
         R.build_reduced_model(X=X1, f=f1, grads=gr2, **kw)
     assert e.value.code == "input.parameter"
     assert e.value.details == {"param": "grads", "reason": "points_mismatch"}
+
+
+def test_one_input_message_points_to_a_working_call():
+    """R6-11: the m = 1 message suggests ``fit_surrogate(..., subspace=None)``, which works."""
+    sp1 = asub.Uniform([0.0], [2.0])
+    X = sp1.sample(20, rng=0)
+    f = np.sin(X[:, 0])
+    with pytest.raises(InputError) as e:
+        R.build_reduced_model(space=sp1, X=X, f=f)
+    assert e.value.code == "input.parameter"
+    assert e.value.details["reason"] == "one_input"
+    assert "ac.fit_surrogate(X=X, f=f, space=space, subspace=None)" in e.value.message
+    assert asub.fit_surrogate(X=X, f=f, space=sp1, subspace=None) is not None

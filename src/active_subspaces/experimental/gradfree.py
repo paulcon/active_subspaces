@@ -615,9 +615,16 @@ def sketched_active_subspace(
                 i, j = (int(v) for v in np.argwhere(both)[0])
                 raise InputError(
                     f"forward and backward difference points of sample {i}, direction {j} both "
-                    "leave the support; reduce h",
+                    "leave the support: the sample lies on a face of the box where this direction "
+                    "leaves the support both ways; no step size avoids this (spec 14). Move the "
+                    "sample off the boundary or use finite_difference_gradients",
                     code="input.out_of_space",
-                    details={"param": "h", "sample": i, "direction": j},
+                    details={
+                        "param": "h",
+                        "sample": i,
+                        "direction": j,
+                        "coords_on_bound": int(np.count_nonzero(np.abs(Xn[i, u]) == 1.0)),
+                    },
                 )
             P = np.where(out[:, :, None], back, P)
             step[out] = -1.0
