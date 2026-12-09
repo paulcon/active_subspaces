@@ -306,6 +306,34 @@ Computed values differ from the 2016 code for the same inputs. Each item is eith
 - Constraints of the active domain use the outward convention of `ConvexHull` (R-07).
 - Maximin designs no longer pass on SciPy's "Values in x were outside bounds" warning, which
   SciPy versions before 1.16 emit when SLSQP clips a step to the bounds (D-189).
+- `minimize_active` no longer depends on the units of $g$: the SLSQP and BFGS starts minimize
+  $g/s$, with $s$ the median absolute deviation of $g$ over the starts, and report $g(y)$
+  unscaled. At units $10^7$ every start used to fail (review 2026-12-08 R5-01).
+- `solve_qp` with `ScipyBackend` solves the problem divided by $\max(\lVert H\rVert_2,\lVert
+  g\rVert_\infty)$, polishes the answer on its active set and checks the KKT conditions before
+  reporting `"optimal"`. At scale $10^4$, 13 of 150 random convex QPs used to be off by up to
+  52 times in the objective; now both methods match the exact optimum to about $10^{-14}$ (R5-02).
+- A constrained QP that is unbounded below raises `solver.unbounded` instead of returning a huge
+  point as optimal (R5-03).
+- `build_reduced_model` checks the estimator's minimum number of samples before evaluating the
+  model, so a too-small default $M$ (e.g. `qphd` at $m=50$) fails after 0 model calls instead of
+  1,197 (R6-04).
+- `inverse_map` no longer raises `numerical.infeasible_draw` for points just inside the boundary
+  of the active domain: the Chebyshev start is repaired until $W_1^\top x=y$ to $10^{-14}$, and a
+  point that cannot be repaired raises `input.out_of_domain`. Draws of other points are
+  unchanged (R4-01).
+- `active_subspace` and `build_reduced_model` reject a `GradientResult` computed at points other
+  than `X` (`input.parameter`, reason `points_mismatch`); they used to pair the gradients with the
+  wrong points (R1-05, R6-03).
+- OLS, QPHD, SIR, pHd, SAVE and OPG treat a constant $f$ as degenerate: they warn
+  `accuracy.degenerate_matrix` and return zero eigenvalues and $W=I$ instead of a random $W$
+  (R1-02).
+- A nested result in a union-typed field (`ReducedModel.surrogate`,
+  `IntegrationResult.surrogate`) is decoded by its `type`, so `schema.too_new` and real decode
+  errors are reported instead of "matches no member of its union type" (R6-02).
+- Two error messages name what works: the sketched subspace says "reduce h" only when a smaller
+  step helps, and the reduced model for $m=1$ points to `fit_surrogate(..., subspace=None)`
+  (R2-04, R6-11).
 
 ### Security
 
@@ -316,3 +344,24 @@ Computed values differ from the 2016 code for the same inputs. Each item is eith
   D-03a).
 - A Redis password in the 2016 `dev` history is inert: the service it protected no longer exists.
   The history was not rewritten (R-08, D-175).
+- `load` bounds what an untrusted file can cost: compressed members (which `save` never writes)
+  are rejected, every member's header must match its size, only the arrays the metadata refers
+  to are read, and deep nesting raises `schema.invalid` instead of `RecursionError`. A 391 KB
+  file used to cost about 1 GB of memory (review 2026-12-08 R6-05).
+
+### Documentation
+
+- Errata from the 2026-12-08 review: the Poincaré bound in the `build_reduced_model` docstring
+  carries $C_P^{1/2}$; replicate eigenvectors are stored when `bootstrap_vectors > 0` (D-196);
+  reparametrizing to $s=\log r$ gives the active subspace of $f\circ\exp$; on the cube SAVE
+  can weight a direction outside the subspace; the integration standard error can be about 30%
+  low on thin fibres or at $m-n\approx30$ (raise `burn_in` and `n_mc`); the bootstrap
+  under-covers with heavy-tailed gradients; forward differences on a noisy model add
+  $(\sigma^2/h^2)\mathbf 1\mathbf 1^\top$ to $C$ (prefer `scheme="central"`); and at an equal
+  budget full gradients usually beat the gradient-free sketch.
+
+### Tests
+
+- Every statistical-tier test draws its seeds from `stat_rng`, so the nightly
+  `--stat-seeds=random` run re-draws all of them; a meta-test rejects literal seeds in
+  `tests/statistical/` (D-159, review 2026-12-08 R7-01).
