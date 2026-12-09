@@ -1259,7 +1259,7 @@ def build_reduced_model(
                     code="input.size_mismatch",
                     details={"param": "grads", "expected": M, "got": int(gr.grads.shape[0])},
                 )
-            if not np.array_equal(gr.points, xn):
+            if not _subspaces._same_points(gr, xn, X):
                 raise InputError(
                     "grads: the GradientResult was computed at different points than X",
                     code="input.parameter",

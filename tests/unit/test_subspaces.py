@@ -587,6 +587,25 @@ def test_gradient_result_points_must_match_X():
     assert e.value.details == {"param": "grads", "reason": "points_mismatch"}
 
 
+def test_gradient_result_points_physical_round_trip():
+    """Review of R1-05: ``gr.points_physical`` passed back as X matches, though
+    ``to_normalized(from_normalized(P))`` differs from P in the last bits for an
+    ill-conditioned covariance (about 1e-12 at condition number 1e8).
+    """
+    gen = np.random.default_rng(1)
+    Q = np.linalg.qr(gen.standard_normal((m, m)))[0]
+    C = Q @ np.diag(np.logspace(0, 8, m)) @ Q.T
+    space = asub.Gaussian(100 * gen.standard_normal(m), C)
+    X = space.sample(60, rng=1)
+    gr = asub.finite_difference_gradients(lambda Z: np.sum(Z**2, axis=1), X=X, space=space)
+    Xp = np.asarray(gr.points_physical)
+    assert not np.array_equal(space.to_normalized(Xp), gr.points)  # the round trip is inexact
+    res = S.active_subspace(grads=gr, X=Xp, f=np.zeros(60) + Xp[:, 0], estimator="asx", n=1)
+    ref = S.active_subspace(grads=gr, estimator="asx", n=1)
+    # ASX then uses the round-tripped X, equal to the stored points up to the last bits
+    np.testing.assert_allclose(res.eigenvalues, ref.eigenvalues, rtol=1e-10)
+
+
 def test_ladle_truncation_large_m():
     m12 = 12
     space = asub.Gaussian.reference(m12)

@@ -2338,6 +2338,20 @@ def _space_mismatch() -> InputError:
     )
 
 
+def _same_points(gr: GradientResult, Xn: NDArray[Any], X: Any) -> bool:
+    """Whether a GradientResult was computed at the points ``X`` (R1-05).
+
+    Bitwise, in either coordinate system: ``gr.points`` against ``X`` normalized (the ``X`` the
+    gradients were computed from), or ``gr.points_physical`` against ``X`` as given (that array
+    passed back; ``to_normalized(from_normalized(P))`` can differ from ``P`` in the last bits).
+    """
+    if gr.points.shape != Xn.shape:
+        return False
+    if np.array_equal(gr.points, Xn):
+        return True
+    return bool(np.array_equal(gr.points_physical, np.asarray(X, dtype=np.float64)))
+
+
 def _points_mismatch() -> InputError:
     return InputError(
         "grads: the GradientResult was computed at different points than X",
@@ -2369,7 +2383,7 @@ def _prepare(
                     code="input.size_mismatch",
                     details={"param": "grads", "expected": dd.M, "got": M},
                 )
-            if dd.X is not None and not np.array_equal(gr.points, dd.X):
+            if dd.X is not None and not _same_points(gr, dd.X, X):
                 raise _points_mismatch()
             Xn, Fn, w, digests = dd.X, dd.f, dd.quad_weights, dict(dd.digests)
         else:
