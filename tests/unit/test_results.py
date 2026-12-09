@@ -932,3 +932,69 @@ def test_load_non_string_reference_rejected():
     with pytest.raises(asub.SchemaError) as e:
         asub.load(_build_zip(members))
     assert e.value.code == "schema.invalid"
+
+
+def _poly_members():
+    space = asub.Uniform.reference(3)
+    X = space.sample(30, rng=0)
+    s = asub.fit_surrogate(
+        X=X, f=X @ [1.0, 0.5, 0.1], space=space, subspace=None, kind="poly", degree=2
+    )
+    members = _npz_members(s)
+    meta = json.loads(str(np.load(io.BytesIO(members["__meta__.npy"]))[()]))
+    return members, meta
+
+
+def _with_meta(members, meta):
+    out = dict(members)
+    out["__meta__.npy"] = _npy_bytes(np.array(json.dumps(meta)))
+    return _build_zip(out)
+
+
+@pytest.mark.parametrize("degree", [10**4, 2**70])
+def test_load_huge_polynomial_degree_is_fast_schema_error(degree):
+    """Review of R6-05: a file claiming a huge degree is rejected before the index set is
+    enumerated (it used to hang).
+    """
+    import time
+
+    members, meta = _poly_members()
+    meta["fields"]["degree"] = degree
+    t = time.perf_counter()
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(_with_meta(members, meta))
+    assert e.value.code == "schema.invalid"
+    assert time.perf_counter() - t < 5
+
+
+@pytest.mark.parametrize("bad", [[], {}, 3])
+def test_load_malformed_field_type_is_schema_error(bad):
+    """Review of R6-05: a field of the wrong JSON type raises schema.invalid, not TypeError."""
+    members, meta = _poly_members()
+    meta["fields"]["space"]["type"] = bad
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(_with_meta(members, meta))
+    assert e.value.code == "schema.invalid"
+
+
+def test_load_spoofed_zip_sizes_rejected():
+    """Review of R6-05: zip sizes that claim more bytes than the archive holds are rejected."""
+    import struct
+
+    members = _npz_members()
+    members["extra.npy"] = _npy_bytes(np.zeros(4))
+    b = bytearray(_build_zip(members).getvalue())
+    name, huge = b"extra.npy", 2**32 - 1
+    for sig, off_name, off_size, base in (
+        (b"PK\x03\x04", 26, 18, 30),
+        (b"PK\x01\x02", 28, 20, 46),
+    ):
+        i = b.find(sig)
+        while i >= 0:
+            n = struct.unpack_from("<H", b, i + off_name)[0]
+            if bytes(b[i + base : i + base + n]) == name:
+                struct.pack_into("<II", b, i + off_size, huge, huge)
+            i = b.find(sig, i + 4)
+    with pytest.raises(asub.SchemaError) as e:
+        asub.load(io.BytesIO(bytes(b)))
+    assert e.value.code == "schema.invalid"

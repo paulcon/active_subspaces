@@ -33,7 +33,7 @@ import scipy
 
 from active_subspaces import _validation as _v
 from active_subspaces._version import __version__
-from active_subspaces.errors import SchemaError
+from active_subspaces.errors import ActiveSubspacesError, SchemaError
 from active_subspaces.spaces import Gaussian, InputSpace, Product, Uniform, _space_from_dict
 
 # Developer notes (spec 04)
@@ -1328,12 +1328,21 @@ def _load_from(fh: BinaryIO) -> Result:
         raise _invalid(f"not a valid result file ({exc})") from exc
     with zf:
         try:
+            assert zf.fp is not None
+            pos = zf.fp.tell()
+            size = zf.fp.seek(0, 2)
+            zf.fp.seek(pos)
             members: dict[str, Any] = {}
             for info in zf.infolist():
                 if not info.filename.endswith(".npy"):
                     continue
                 if info.compress_type != zipfile.ZIP_STORED or info.flag_bits & 0x1:
                     raise _invalid("compressed members are not written by save")
+                if (
+                    info.compress_size != info.file_size
+                    or info.header_offset + info.compress_size > size
+                ):
+                    raise _invalid(f"member {info.filename!r}: sizes do not fit the archive")
                 members[info.filename[:-4]] = info
             if "__meta__" not in members:
                 raise _invalid("missing __meta__ entry")
@@ -1359,4 +1368,10 @@ def _load_from(fh: BinaryIO) -> Result:
             raise
         except (ValueError, zipfile.BadZipFile, EOFError, KeyError, NotImplementedError) as exc:
             raise _invalid(f"cannot read result file ({exc})") from exc
-    return from_dict(_inject_arrays(meta, arrays))
+    try:
+        return from_dict(_inject_arrays(meta, arrays))
+    except ActiveSubspacesError:
+        raise
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError, ArithmeticError) as exc:
+        # a malformed field that a decoder does not check by type (review of R6-05)
+        raise _invalid(f"invalid result file ({type(exc).__name__}: {exc})") from exc
