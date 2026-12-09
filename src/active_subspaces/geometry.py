@@ -63,6 +63,10 @@ _W2_ZERO = 1e-12
 _VERTEX_TOL = 1e-12
 #: Tolerance of ``W1^T x = y`` for draws (relative to 1 + max |y|).
 _FIBER_TOL = 1e-10
+#: Target residual of the boundary repair of the Chebyshev start (R4-01).
+_REPAIR_TOL = 1e-14
+#: At most this many projection-and-clip repair steps (R4-01).
+_REPAIR_ITERS = 200
 #: (p-1)-subsets processed per batched SVD in the facet enumeration.
 _SUBSET_BATCH = 4096
 #: Hit-and-run chains run in lockstep per block (the output does not depend on it).
@@ -1055,6 +1059,36 @@ def _exact_interval(
     return X, degenerate
 
 
+def _project_clip(x: _F64, y: _F64, W1: _F64) -> _F64:
+    """One step: project ``x`` onto ``W1^T x = y`` (row sums [D-15]), then clip to the cube."""
+    out: _F64 = np.clip(x + _rowdot((y - _rowdot(x[None, :], W1.T)[0])[None, :], W1)[0], -1, 1)
+    return out
+
+
+def _project_clip_free(x: _F64, y: _F64, W1: _F64) -> _F64:
+    """Correct only the coordinates of ``x`` inside the cube toward ``W1^T x = y``, then clip.
+
+    The least-norm correction over the free coordinates ``F``: ``W1_F (W1_F^T W1_F)^{-1} r``.
+    Returns ``x`` unchanged when fewer than ``n`` coordinates are free or the system is singular.
+    """
+    free = np.abs(x) < 1.0
+    Wf = np.ascontiguousarray(W1[free])
+    if Wf.shape[0] < W1.shape[1]:
+        return x
+    r = y - _rowdot(x[None, :], W1.T)[0]
+    try:
+        c = np.linalg.solve(_rowdot(Wf.T, Wf.T), r)
+    except np.linalg.LinAlgError:
+        return x
+    out = x.copy()
+    out[free] = np.clip(x[free] + _rowdot(c[None, :], Wf)[0], -1.0, 1.0)
+    return out
+
+
+def _fiber_residual(x: _F64, y: _F64, W1: _F64) -> float:
+    return float(np.max(np.abs(_rowdot(x[None, :], W1.T)[0] - y)))
+
+
 def _chebyshev_start(
     y: _F64, W1: _F64, kappa: _F64, backend: SolverBackend, row: int
 ) -> tuple[_F64, float]:
@@ -1076,7 +1110,27 @@ def _chebyshev_start(
     assert out.x is not None  # solve_lp returns only optimal solutions
     x = np.array(out.x[:m], dtype=np.float64)
     # row sums, not BLAS gemv: the chain amplifies alignment-dependent rounding [D-15]
-    x = np.clip(x + _rowdot((y - _rowdot(x[None, :], W1.T)[0])[None, :], W1)[0], -1.0, 1.0)
+    x = _project_clip(x, y, W1)
+    scale = 1.0 + float(np.max(np.abs(y)))
+    resid = _fiber_residual(x, y, W1)
+    if resid > _FIBER_TOL * scale:
+        # Near the boundary one step can leave W1^T x - y above the D-46 tolerance on a
+        # thin fiber (R4-01): alternate projections (of the free coordinates, then of all)
+        # and clips until it is negligible, keeping the best iterate (the residual is not
+        # monotone). Rows that pass after one step
+        # are untouched (bitwise).
+        z = x
+        for it in range(_REPAIR_ITERS):
+            z = _project_clip_free(z, y, W1) if it % 2 == 0 else _project_clip(z, y, W1)
+            r_z = _fiber_residual(z, y, W1)
+            if r_z < resid:
+                x, resid = z, r_z
+            if resid <= _REPAIR_TOL * scale:
+                break
+        if resid > _FIBER_TOL * scale:
+            raise _out_of_domain(
+                row, f"no point of the cube meets W1^T x = y (residual {resid:.3g})"
+            )
     pos = kappa > _W2_ZERO
     r_hat = float(np.min((1.0 - np.abs(x[pos])) / kappa[pos])) if np.any(pos) else 0.0
     return x, r_hat

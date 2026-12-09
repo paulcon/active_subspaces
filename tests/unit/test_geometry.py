@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -562,3 +564,26 @@ def test_hit_and_run_repeated_calls_bitwise():
     first = asub.inverse_map(sub, Y=Y, n_draws=50, rng=1).X
     for _ in range(5):
         assert np.array_equal(asub.inverse_map(sub, Y=Y, n_draws=50, rng=1).X, first)
+
+
+@pytest.mark.parametrize("m", [5, 6, 10])
+def test_inverse_map_just_inside_and_outside_vertices(m):
+    """R4-01: y = (1 - 1e-9) v at every vertex v (n = 2) is inside the domain, so inverse_map
+    returns feasible draws, flagged degenerate or not, with no error; y = (1 + 1e-6) v is
+    outside and raises input.out_of_domain. Evidence r4/boundary.py.
+    """
+    gen = np.random.default_rng(0)
+    sub = asub.subspace_from_basis(gen.standard_normal((m, 2)), space=asub.Uniform.reference(m))
+    W1 = np.asarray(sub.W1)
+    for v in asub.active_domain(sub).vertices:
+        y = (1 - 1e-9) * v
+        with warnings.catch_warnings(record=True) as rec:
+            warnings.simplefilter("always")
+            res = asub.inverse_map(sub, Y=[y], n_draws=3, rng=0)
+        # the D-95 flag is the only warning allowed
+        assert {getattr(w.message, "code", None) for w in rec} <= {"accuracy.degenerate_fiber"}
+        assert np.max(np.abs(res.X)) <= 1.0
+        assert np.max(np.abs(res.X @ W1 - y)) <= 1e-10 * (1 + np.max(np.abs(y)))
+        with pytest.raises(InputError) as e:
+            asub.inverse_map(sub, Y=[(1 + 1e-6) * v], n_draws=3, rng=0)
+        assert e.value.code == "input.out_of_domain"
