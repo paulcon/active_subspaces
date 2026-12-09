@@ -1385,6 +1385,10 @@ class OPG(_EstimatorBase):
         _v.min_samples(M, m + 1, self.name)
         Md = _distinct_locations(d.X)[0].shape[0]
         _v.min_samples(Md, m + 1, "opg (distinct locations)")
+        self._check_p(m, Md)
+
+    def _check_p(self, m: int, Md: int) -> None:
+        """Require ``m + 1 <= p <= Md``, with ``Md`` the number of distinct points."""
         if self.p is not None and not (m + 1 <= self.p <= Md):
             raise InputError(
                 f"p: expected an integer in [{m + 1}, {Md}] (m + 1 to the number of distinct "

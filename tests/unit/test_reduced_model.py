@@ -834,6 +834,29 @@ def test_min_samples_checked_before_evaluation(estimator, m):
     assert calls[0] == 0
 
 
+def test_opg_p_checked_before_evaluation():
+    """R6-04 (review): OPG's p > M, which depends only on (M, m, estimator), is also rejected
+    before any model evaluation.
+    """
+    calls = [0]
+
+    def f(X):
+        calls[0] += X.shape[0]
+        return np.sum(X, axis=1) ** 2
+
+    with pytest.raises(InputError) as e:
+        R.build_reduced_model(
+            model=f,
+            space=asub.Uniform.reference(4),
+            estimator=asub.subspaces.OPG(p=5000),
+            nboot=0,
+            rng=0,
+        )
+    assert e.value.code == "input.parameter"
+    assert e.value.details["param"] == "p"
+    assert calls[0] == 0
+
+
 def test_gradient_result_points_must_match_X():
     """R1-05 = R6-03: the data path rejects a GradientResult taken at other points than X."""
     sp = _space()

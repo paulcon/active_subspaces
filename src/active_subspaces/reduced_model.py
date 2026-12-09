@@ -1283,6 +1283,8 @@ def build_reduced_model(
         if subspace is None:
             # spec 11 step 1: the estimator's minimum, before any draw or evaluation [R6-04]
             _v.min_samples(M, est._min_samples(m), est.name)
+            if isinstance(est, _subspaces.OPG):
+                est._check_p(m, M)  # the M sampled points are distinct
         xn = sp.sample(M, rng=s_sample, normalized=True)
         xi = sp.from_normalized(xn)
         w = np.full(M, 1.0 / M)
