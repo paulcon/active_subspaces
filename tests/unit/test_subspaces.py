@@ -872,3 +872,20 @@ def test_validity_one_kind_product(est):
         ]
         assert bool(cells) == (cell == "warn"), (sp.names, est)
         assert all(c["space"] == "product" for c in cells)
+
+
+@pytest.mark.parametrize("estimator", ["ols", "qphd", "sir", "phd", "save", "opg"])
+def test_constant_f_is_degenerate(estimator):
+    """R1-02: a constant f gives zero eigenvalues, W = I and accuracy.degenerate_matrix for the
+    value-based estimators, in the data and (when it hits) in the replicates.
+    """
+    space, X, _, _ = _data(space=asub.Gaussian.reference(m))
+    f = np.full(X.shape[0], 3.7)
+    with pytest.warns(AccuracyWarning, match="f is constant") as rec:
+        res = S.active_subspace(space=space, X=X, f=f, estimator=estimator, n=1, nboot=3, rng=0)
+    assert "accuracy.degenerate_matrix" in _codes(rec)
+    deg = next(w.message for w in rec if w.message.code == "accuracy.degenerate_matrix")
+    assert deg.details["data"] is True
+    assert deg.details["replicates"] == 3
+    assert np.array_equal(res.eigenvalues, np.zeros(m))
+    assert np.array_equal(res.eigenvectors, np.eye(m))

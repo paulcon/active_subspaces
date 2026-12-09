@@ -480,6 +480,10 @@ class _EstimatorBase:
 
     def _decompose(self, d: _Arrays, notes: dict[str, Any]) -> tuple[_F64, _F64]:
         m = d.Sigma.shape[0]
+        if "f" in self.requires and d.f is not None and float(np.ptp(d.f[d.w > 0])) == 0.0:
+            # a constant f carries no information: degenerate, as for a zero matrix [R1-02]
+            notes["degenerate"] = True
+            return np.zeros(m), np.eye(m)
         with np.errstate(
             over="ignore", invalid="ignore", divide="ignore", under="ignore"
         ):  # non-finite C raises below
@@ -806,8 +810,9 @@ class OLS(_EstimatorBase):
 
     def _decompose(self, d: _Arrays, notes: dict[str, Any]) -> tuple[_F64, _F64]:
         lam, W = _EstimatorBase._decompose(self, d, notes)
-        u = notes.pop("_u")
-        if float(W[:, 0] @ u) < 0.0:  # the published signed direction u / ||u|| [D-195]
+        u = notes.pop("_u", None)  # absent when the base class returned early (constant f)
+        # the published signed direction u / ||u|| [D-195]
+        if u is not None and float(W[:, 0] @ u) < 0.0:
             W[:, 0] = -W[:, 0]
         return lam, W
 
@@ -2313,7 +2318,8 @@ def _warn_accuracy(name: str, main: dict[str, Any], reps: list[dict[str, Any]]) 
     if main.get("degenerate") or n_deg:
         _warn(
             AccuracyWarning,
-            f"{name}: the estimator's matrix is exactly zero; eigenvectors are arbitrary (W = I)",
+            f"{name}: the estimator's matrix is exactly zero, or f is constant; eigenvectors are "
+            "arbitrary (W = I)",
             code="accuracy.degenerate_matrix",
             details={"estimator": name, "data": bool(main.get("degenerate")), "replicates": n_deg},
         )
@@ -2494,7 +2500,8 @@ def active_subspace(
     AccuracyWarning
         ``accuracy.rank_deficient`` for a rank-deficient least-squares fit
         (OLS, QPHD, OPG); ``accuracy.degenerate_matrix`` if the matrix is
-        exactly zero (``W = I`` is returned); ``accuracy.zero_dimension`` if
+        exactly zero or ``f`` is constant for a value-based estimator (``W = I`` is
+        returned); ``accuracy.zero_dimension`` if
         the ladle chooses 0 (``n = 1`` is used); ``accuracy.unaligned_replicates``
         if a stored eigenvector column has a replicate with
         :math:`|w_j^\top w_j^{(b)}| < 0.5`.
