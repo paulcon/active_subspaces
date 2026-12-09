@@ -9,13 +9,13 @@ import active_subspaces as asub
 
 
 @pytest.mark.slow
-def test_prediction_coverage():
+def test_prediction_coverage(stat_rng):
     """The 95% prediction interval covers a new observation at about 95% [D-200].
 
     2000 data sets with Gaussian errors; the binomial standard error of the rate is 0.005, so the
     band [0.93, 0.97] is four standard errors wide on each side.
     """
-    gen = np.random.default_rng(20261029)
+    gen = np.random.default_rng(stat_rng("errors"))
     space = asub.Uniform.reference(1)
     X = np.linspace(-1.0, 1.0, 15)[:, None]
     x_new = np.array([[0.37]])

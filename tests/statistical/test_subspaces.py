@@ -1,5 +1,5 @@
-"""Statistical checks for ``active_subspaces.subspaces`` with fixed seeds (spec 07 §8; spec 17
-V07.20, V07.22, V07.23).
+"""Statistical checks for ``active_subspaces.subspaces`` with ``stat_rng`` seeds (spec 17 §5.2;
+spec 07 §8; spec 17 V07.20, V07.22, V07.23).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ def _sin_angle(w: np.ndarray, a: np.ndarray) -> float:
 
 
 @pytest.mark.slow
-def test_bootstrap_coverage():
+def test_bootstrap_coverage(stat_rng):
     """95% percentile intervals for lambda_1 of a Gaussian quadratic (C = B^2, lambda_1 = 4)
     cover in >= 157 of 200.
     """
@@ -25,10 +25,8 @@ def test_bootstrap_coverage():
     space = asub.Gaussian.reference(m)
     covered = 0
     for s in range(200):
-        X = np.random.default_rng([701, s]).standard_normal((M, m))
-        res = S.active_subspace(
-            space=space, grads=X @ B, n=1, nboot=200, rng=np.random.SeedSequence([702, s])
-        )
+        X = np.random.default_rng(stat_rng(f"data{s}")).standard_normal((M, m))
+        res = S.active_subspace(space=space, grads=X @ B, n=1, nboot=200, rng=stat_rng(f"boot{s}"))
         lo, hi = S.bootstrap_interval(res.bootstrap_eigenvalues[:, 0])[:, 0]
         covered += lo <= 4.0 <= hi
     assert covered >= 157
@@ -52,7 +50,7 @@ _RATE = {
 
 @pytest.mark.slow
 @pytest.mark.parametrize("estimator", sorted(_RATE))
-def test_consistency_rate(estimator):
+def test_consistency_rate(estimator, stat_rng):
     R, Ms, (lo, hi) = _RATE[estimator]
     m = 10
     a = np.ones(m) / np.sqrt(m)
@@ -61,7 +59,7 @@ def test_consistency_rate(estimator):
     for M in Ms:
         logs = []
         for r in range(R):
-            X = np.random.default_rng([710, M, r]).standard_normal((M, m))
+            X = np.random.default_rng(stat_rng(f"data{M}_{r}")).standard_normal((M, m))
             y = X @ a
             res = S.active_subspace(
                 space=space,
@@ -92,11 +90,11 @@ _BIAS = {
 @pytest.mark.xfail(
     strict=True, raises=AssertionError, reason="biased on the uniform cube [N-17], [D-41]"
 )
-def test_uniform_bias_documented(estimator):
+def test_uniform_bias_documented(estimator, stat_rng):
     h, M = _BIAS[estimator]
     m = 5
     a = np.arange(1.0, m + 1) / np.sqrt(55.0)
-    X = np.random.default_rng(723).uniform(-1, 1, (M, m))
+    X = np.random.default_rng(stat_rng("data")).uniform(-1, 1, (M, m))
     with pytest.warns(ValidityWarning):
         res = S.active_subspace(
             space=asub.Uniform.reference(m), X=X, f=h(X @ a), estimator=estimator, n=1
