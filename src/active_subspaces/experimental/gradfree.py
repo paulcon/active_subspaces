@@ -4,9 +4,10 @@ Instead of full gradients, each sample :math:`x_i` gives :math:`k`
 directional derivatives :math:`d_i = E_i^\top \nabla f(x_i)` along the
 columns of a sketch matrix :math:`E_i \in \mathbb{R}^{m \times k}`: with
 forward differences, :math:`k + 1` model evaluations per point instead of
-:math:`m + 1`. Two published estimators of the sketched gradient matrix
-:math:`G \in \mathbb{R}^{m \times M}` (normalized coordinates) are offered:
-the projection estimator of Qi and Hughes [1]_ and the alternating
+:math:`m + 1`. At an equal total evaluation budget, full gradients at fewer
+points usually estimate :math:`C` better. Two published estimators of the
+sketched gradient matrix :math:`G \in \mathbb{R}^{m \times M}` (normalized coordinates) are
+offered: the projection estimator of Qi and Hughes [1]_ and the alternating
 minimization estimator of Constantine, Eftekhari and Wakin [2]_. The result
 holds the thin SVD :math:`G = W \operatorname{diag}(M s) V^\top`.
 

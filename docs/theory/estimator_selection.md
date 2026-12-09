@@ -14,7 +14,10 @@ estimates the matrix that defines the active subspace, it is valid for every inp
 is the only estimator to which the error bound of the ridge approximation applies, and the RS
 dimension rule is designed for it. A common sample size is $M=\alpha k\ln m$ with $\alpha$ between 2
 and 10 and $k$ the number of eigenvalues you want [Constantine 2015]; run the bootstrap to check that
-the estimate is stable.
+the estimate is stable. The bootstrap is not reliable when a few samples carry most of
+$\lVert\nabla f\rVert^2$ (heavy-tailed gradients); the library does not warn about this. Check
+$\sum_i\lVert g_i\rVert^4/(\sum_i\lVert g_i\rVert^2)^2$, the reciprocal of the effective sample size. With an
+effective sample size in the tens or below, the intervals under-cover (95% intervals for $\lambda_1$ covered 30% and 3% at effective sample sizes of about 3 and 1).
 
 - **NAS** gives every sample's gradient direction equal weight. It is ridge-exact for every
   distribution, so it is an option when a few samples with very large gradients would otherwise
@@ -25,7 +28,10 @@ the estimate is stable.
 
 **No, but you can run the model.** Finite differences give gradients at $(m+1)M$ evaluations
 (forward) or up to $(2m+1)M$ (central), after which AS applies with all its properties, up to the
-finite-difference error. Choose the step $h$ from the noise level of the model. When $(m+1)M$
+finite-difference error. Choose the step $h$ from the noise level of the model. If the model's noise has
+standard deviation $\sigma$, forward differences add $(\sigma^2/h^2)\,\mathbf 1\mathbf 1^\top$ to the estimate of $C$ (every component shares
+$f(x)$), a spurious all-ones direction that can become $w_1$; prefer `scheme="central"`, and check
+$\lvert w_1^\top\mathbf 1\rvert/\sqrt m$. When $(m+1)M$
 evaluations are too many, sample values only and continue below.
 
 **No: you have a fixed data set of values.** Go to question 2.

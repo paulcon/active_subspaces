@@ -1036,7 +1036,7 @@ def build_reduced_model(
     .. math::
 
         \lVert f - G(W_1^\top \cdot) \rVert_{L^2(\rho)}
-        \le C_P\, (\lambda_{n+1} + \dots + \lambda_m)^{1/2},
+        \le C_P^{1/2}\, (\lambda_{n+1} + \dots + \lambda_m)^{1/2},
 
     where :math:`C_P` is a Poincaré constant of :math:`\rho` [1]_, [2]_.
     The default model-path sample size is the heuristic

@@ -183,7 +183,8 @@ The sampling variability of $\hat\lambda$ and $\hat W$ is assessed by the nonpar
 
 The replicates are stored in the result (`bootstrap_eigenvalues`, `bootstrap_distances`,
 `bootstrap_dets`), so intervals at any level can be formed afterwards without recomputing; see
-[Choosing the dimension](dimension.md). Replicate eigenvectors are not stored.
+[Choosing the dimension](dimension.md). Replicate eigenvectors are stored only when `bootstrap_vectors` $=k>0$ is passed (it needs `nboot > 0`):
+`bootstrap_eigenvectors` then has shape $(B, m, k)$ and holds the first $k$ eigenvectors of each replicate, each sign-aligned so that $w_j^\top v_j^{(b)}\ge0$; otherwise it is `None` [D-196].
 
 Two limits apply. The eigenvalue bootstrap is not consistent at repeated or zero eigenvalues
 [Beran and Srivastava 1985; Eaton and Tyler 1991], so intervals for eigenvalues near a cluster or
