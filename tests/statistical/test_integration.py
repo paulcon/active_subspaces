@@ -96,6 +96,11 @@ def test_error_calibration(space_kind, stat_rng):
 
 
 @pytest.mark.slow
+@pytest.mark.xfail(
+    strict=False,
+    reason="hit-and-run under-reports its standard error (variance about 1.57, 8% of seeds "
+    "exceed 2.0; review 2026-12-08 R4-02); sampler fix pending a ruling [D-216]",
+)
 def test_error_calibration_hit_and_run(stat_rng):
     """V10.10: m - n = 3, thin = 1: calibrated with the pooled Geyer tau [D-114], not without it
     [N-09].

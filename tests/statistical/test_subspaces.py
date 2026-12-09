@@ -33,18 +33,18 @@ def test_bootstrap_coverage(stat_rng):
 
 
 # Spec 07 §8: Gaussian ridge, m = 10, f = h(a^T x) with h(y) = y^2/2 + y^3/6.
-# OPG's nearest-neighbor fits also lose bias as M grows, so its measured slope is
-# about -0.75 on 500..4000 (outside the provisional [-0.7, -0.3]); it is checked
-# against [-1.0, -0.3] (consistency at least at rate M^-0.3), pending a ruling.
+# Bands calibrated per estimator to a 1e-6 false-failure rate at these R [D-215]:
+# over 240 entropies SAVE's slope is -0.645 +- 0.029 and OPG's -0.708 +- 0.068 (their
+# biases shrink with M); the others sit 5.3 to 8 SD inside [-0.7, -0.3].
 _RATE = {
     "sir": (20, (500, 1000, 2000, 4000, 8000), (-0.7, -0.3)),
-    "save": (20, (500, 1000, 2000, 4000, 8000), (-0.7, -0.3)),
+    "save": (20, (500, 1000, 2000, 4000, 8000), (-0.80, -0.50)),
     "phd": (20, (500, 1000, 2000, 4000, 8000), (-0.7, -0.3)),
     "ols": (20, (500, 1000, 2000, 4000, 8000), (-0.7, -0.3)),
     "qphd": (20, (500, 1000, 2000, 4000, 8000), (-0.7, -0.3)),
     "asx": (20, (500, 1000, 2000, 4000, 8000), (-0.7, -0.3)),
     "nasx": (20, (500, 1000, 2000, 4000, 8000), (-0.7, -0.3)),
-    "opg": (6, (500, 1000, 2000, 4000), (-1.0, -0.3)),
+    "opg": (6, (500, 1000, 2000, 4000), (-1.05, -0.3)),
 }
 
 
