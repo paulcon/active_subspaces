@@ -14,7 +14,7 @@ import active_subspaces as asub
 ALPHA = 1e-3
 
 
-def _sub(m, n, seed=0, space=None):
+def _sub(m, n, *, seed, space=None):
     rng = np.random.default_rng(seed)
     space = asub.Uniform.reference(m) if space is None else space
     return asub.subspace_from_basis(rng.standard_normal((m, n)), space=space)

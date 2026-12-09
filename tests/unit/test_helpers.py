@@ -188,7 +188,19 @@ def test_figures_closed():
         plt.close(keep)
 
 
-_SEEDED_CALLS = frozenset({"default_rng", "SeedSequence", "RandomState", "seed"})
+_SEEDED_CALLS = frozenset(
+    {
+        "default_rng",
+        "SeedSequence",
+        "RandomState",
+        "seed",
+        "PCG64",
+        "PCG64DXSM",
+        "MT19937",
+        "Philox",
+        "SFC64",
+    }
+)
 _SEED_KEYWORDS = frozenset({"rng", "seed", "random_state", "entropy"})
 
 
@@ -218,11 +230,32 @@ def _literal_seed_sites(tree: ast.AST) -> list[tuple[int, str]]:
             for kw in node.keywords:
                 if kw.arg in _SEED_KEYWORDS and _has_int_literal(kw.value):
                     sites.append((kw.value.lineno, f"{kw.arg}={ast.unparse(kw.value)}"))
-        elif isinstance(node, ast.FunctionDef) and node.name.startswith("test"):
-            for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
-                if arg.arg == "seed":  # the fixed ``seed`` fixture of conftest.py
+        elif isinstance(node, ast.FunctionDef):
+            args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+            if node.name.startswith("test"):
+                for arg in args:
+                    if arg.arg == "seed":  # the fixed ``seed`` fixture of conftest.py
+                        sites.append(
+                            (node.lineno, f"{node.name}({arg.arg}) uses the fixed seed fixture")
+                        )
+            # a helper whose seed-like parameter defaults to an integer literal
+            positional = node.args.posonlyargs + node.args.args
+            pairs = list(
+                zip(
+                    positional[len(positional) - len(node.args.defaults) :],
+                    node.args.defaults,
+                    strict=True,
+                )
+            )
+            pairs += [
+                (a, d)
+                for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults, strict=True)
+                if d
+            ]
+            for arg, default in pairs:
+                if arg.arg in _SEED_KEYWORDS and _has_int_literal(default):
                     sites.append(
-                        (node.lineno, f"{node.name}({arg.arg}) uses the fixed seed fixture")
+                        (default.lineno, f"{node.name}({arg.arg}={ast.unparse(default)})")
                     )
     return sites
 
@@ -234,10 +267,12 @@ def test_statistical_tests_use_stat_rng():
 
     Scanned with ``ast`` in ``tests/statistical/*.py``: ``rng=``/``seed=``/``random_state=``/
     ``entropy=`` keywords and the first argument of ``default_rng``, ``SeedSequence``,
-    ``RandomState`` and ``seed`` (``np.random.seed``) whose value is, or contains in a list, tuple,
-    unary or binary expression, an integer literal (``3``, ``100 + k``, ``[701, s]``); and test
-    functions that take the fixed ``seed`` fixture as an argument. A seed passed through a
-    variable (``rng=gen``) is not followed.
+    ``RandomState``, ``seed`` (``np.random.seed``) and the bit generators (``PCG64``, ``MT19937``,
+    ...) whose value is, or contains in a list, tuple, unary or binary expression, an integer
+    literal (``3``, ``100 + k``, ``[701, s]``); seed-like parameters (``rng``, ``seed``, ...) of
+    any function there that default to such a literal; and test functions that take the fixed
+    ``seed`` fixture as an argument. A seed passed through a variable (``rng=gen``), positionally
+    to another function, or through a module constant is not followed.
     """
     files = sorted((Path(__file__).resolve().parents[1] / "statistical").glob("*.py"))
     assert files
